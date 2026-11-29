@@ -38,9 +38,24 @@ Each C++ and integration defect was reproduced by a failing test first.
 
 Also changed: the gateway token is compared in constant time, and the Compose ports are published on loopback only.
 
+## GitHub Actions on Linux
+
+Pull request [#2](https://github.com/sushildalavi/aegisfs/pull/2), commit `f288ec4`, all seven jobs passed:
+
+| Job | Result |
+| --- | --- |
+| Build and test | 132 of 132 CTest, smoke and reliability scripts, 7 Python extension tests |
+| AddressSanitizer and UBSan | 132 of 132 CTest |
+| ThreadSanitizer | The membership, concurrency and consistency binaries, 20 tests |
+| Docker Compose | Ten-node smoke test and network-fault test |
+| Cassandra | 113 unit tests and 30 live tests, in both the plaintext (7 skipped) and the TLS and password phase (2 skipped) |
+| HDFS | 84 unit tests, 20 live tests and the killed-DataNode scenario |
+| Integration unit tests | Pass |
+
 ## Not verified
 
-- Cassandra and HDFS live tests, and sanitizers on Linux, were not run locally. CI runs them.
+- ThreadSanitizer over the whole suite on the final code. The full-suite run predates the network and recovery fixes.
+- AddressSanitizer on macOS after the fixes. The Linux run above covers the final code.
 - Separate physical machines.
 
 ## Known limitations
