@@ -17,6 +17,14 @@ class JournalBusy(Exception):
     """Another run holds this job's lock."""
 
 
+def _ends_mid_line(path):
+    with open(path, "rb") as handle:
+        if handle.seek(0, os.SEEK_END) == 0:
+            return False
+        handle.seek(-1, os.SEEK_END)
+        return handle.read(1) != b"\n"
+
+
 def job_id(*parts):
     text = json.dumps(list(parts), sort_keys=True)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
@@ -40,6 +48,8 @@ class Journal:
             self._lock = None
             raise JournalBusy("another run of this job is in progress (%s)" % self.path)
         self._file = open(self.path, "a", encoding="utf-8")
+        if _ends_mid_line(self.path):
+            self._file.write("\n")  # keep a torn line from an earlier crash separate from new ones
         return self
 
     def close(self):
