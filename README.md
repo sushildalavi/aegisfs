@@ -132,20 +132,25 @@ The Python code needs Python 3.9 or newer. `make verify` runs a build, the C++ a
 tests, the smoke test, the demo and the reliability test. The C++ tests start real nodes inside one
 process and talk over TCP; crash points in the storage write path are injected directly.
 [docs/invariants.md](docs/invariants.md) maps each intended property to the test that checks it. CI
-also runs AddressSanitizer, a ThreadSanitizer subset and the two Compose checks.
+also runs AddressSanitizer, a ThreadSanitizer subset and the two Compose checks. The latest full local
+run and its limits are recorded in
+[docs/engineering/verification-report.md](docs/engineering/verification-report.md).
 
 ## Performance
 
-Historical measurement on one Apple M3 laptop: five local nodes, three replicas, TLS off, 100 MiB
-`create`, 40 samples per build, comparing two builds before and after four write-path changes.
+Measured on 2026-11-28 on one Apple M3 laptop: five local nodes, three replicas, TLS off, 100 MiB
+`create`, 80 samples per build over two runs, comparing the builds before and after four write-path
+changes.
 
 | 100 MiB `create` | Before | After |
 |---|---|---|
-| Median | 496 ms | 254 ms |
-| p95 | 1254 ms | 294 ms |
+| Median | 532 ms | 264 ms |
+| p95 | 2907 ms | 1023 ms |
 
-These are loopback numbers from a busy machine and are only useful relative to each other. Method,
-raw data and further results are in [docs/benchmarks.md](docs/benchmarks.md).
+The median fell by 47% and 54% in the two runs, matching an earlier measurement of 49%. Tail
+latencies varied widely between runs. These are loopback numbers from one machine and are only useful
+relative to each other. Method, raw data and further results are in
+[docs/benchmarks.md](docs/benchmarks.md).
 
 ## Known limitations
 
