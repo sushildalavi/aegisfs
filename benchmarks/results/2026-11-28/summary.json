@@ -1,0 +1,202 @@
+{
+  "date": "2026-11-28",
+  "machine": "Apple M3, 8 cores, 16 GB, macOS 27.2.1, Apple clang 21.0.0",
+  "build": "RelWithDebInfo, tests off",
+  "workload": "100 MiB create, rf=3, 5 process-local nodes over loopback, TLS and token off, 4 rounds x 10 creates per arm after 1 warm-up, fresh cluster per round, arm order alternating; samples are client process wall time",
+  "loadAverage1Min": [
+    6.4,
+    11.1,
+    10.4,
+    8.2,
+    5.7
+  ],
+  "otherActivity": "an editor and other applications were running; load had been above 30 earlier in the hour",
+  "results": {
+    "baseVsOptimized": {
+      "armA": "5f95de8",
+      "armB": "087e7e8",
+      "runs": [
+        {
+          "A": {
+            "n": 40,
+            "medianMs": 567.9,
+            "meanMs": 1050.1,
+            "sdMs": 902.1,
+            "p95Ms": 2933.8,
+            "p99Ms": 3258.6,
+            "minMs": 261.6,
+            "maxMs": 3368.9,
+            "mbPerSecondAtMedian": 185
+          },
+          "B": {
+            "n": 40,
+            "medianMs": 301.3,
+            "meanMs": 498.7,
+            "sdMs": 348.6,
+            "p95Ms": 1227.0,
+            "p99Ms": 1328.1,
+            "minMs": 196.0,
+            "maxMs": 1373.9,
+            "mbPerSecondAtMedian": 348
+          },
+          "changePercent": {
+            "medianMs": -46.9,
+            "p95Ms": -58.2,
+            "meanMs": -52.5
+          }
+        },
+        {
+          "A": {
+            "n": 40,
+            "medianMs": 405.0,
+            "meanMs": 790.8,
+            "sdMs": 815.8,
+            "p95Ms": 2642.0,
+            "p99Ms": 3544.7,
+            "minMs": 265.9,
+            "maxMs": 4089.5,
+            "mbPerSecondAtMedian": 259
+          },
+          "B": {
+            "n": 40,
+            "medianMs": 187.1,
+            "meanMs": 334.1,
+            "sdMs": 288.6,
+            "p95Ms": 955.1,
+            "p99Ms": 986.9,
+            "minMs": 139.8,
+            "maxMs": 991.2,
+            "mbPerSecondAtMedian": 561
+          },
+          "changePercent": {
+            "medianMs": -53.8,
+            "p95Ms": -63.8,
+            "meanMs": -57.8
+          }
+        }
+      ],
+      "pooled": {
+        "A": {
+          "n": 80,
+          "medianMs": 532.0,
+          "meanMs": 920.4,
+          "sdMs": 864.5,
+          "p95Ms": 2907.1,
+          "p99Ms": 3520.2,
+          "minMs": 261.6,
+          "maxMs": 4089.5,
+          "mbPerSecondAtMedian": 197
+        },
+        "B": {
+          "n": 80,
+          "medianMs": 263.5,
+          "meanMs": 416.4,
+          "sdMs": 328.6,
+          "p95Ms": 1023.3,
+          "p99Ms": 1281.1,
+          "minMs": 139.8,
+          "maxMs": 1373.9,
+          "mbPerSecondAtMedian": 398
+        },
+        "changePercent": {
+          "medianMs": -50.5,
+          "p95Ms": -64.8,
+          "meanMs": -54.8
+        }
+      }
+    },
+    "mainVsBranch": {
+      "armA": "ccb7c14",
+      "armB": "8fdd1bb",
+      "runs": [
+        {
+          "A": {
+            "n": 40,
+            "medianMs": 204.8,
+            "meanMs": 246.2,
+            "sdMs": 120.3,
+            "p95Ms": 550.6,
+            "p99Ms": 578.5,
+            "minMs": 142.0,
+            "maxMs": 581.0,
+            "mbPerSecondAtMedian": 512
+          },
+          "B": {
+            "n": 40,
+            "medianMs": 179.2,
+            "meanMs": 218.3,
+            "sdMs": 133.6,
+            "p95Ms": 389.9,
+            "p99Ms": 747.7,
+            "minMs": 131.1,
+            "maxMs": 916.4,
+            "mbPerSecondAtMedian": 585
+          },
+          "changePercent": {
+            "medianMs": -12.5,
+            "p95Ms": -29.2,
+            "meanMs": -11.3
+          }
+        },
+        {
+          "A": {
+            "n": 40,
+            "medianMs": 174.2,
+            "meanMs": 208.7,
+            "sdMs": 95.3,
+            "p95Ms": 383.2,
+            "p99Ms": 507.0,
+            "minMs": 128.9,
+            "maxMs": 585.7,
+            "mbPerSecondAtMedian": 602
+          },
+          "B": {
+            "n": 40,
+            "medianMs": 168.9,
+            "meanMs": 212.2,
+            "sdMs": 121.3,
+            "p95Ms": 425.9,
+            "p99Ms": 657.3,
+            "minMs": 128.2,
+            "maxMs": 712.5,
+            "mbPerSecondAtMedian": 621
+          },
+          "changePercent": {
+            "medianMs": -3.0,
+            "p95Ms": 11.1,
+            "meanMs": 1.7
+          }
+        }
+      ],
+      "pooled": {
+        "A": {
+          "n": 80,
+          "medianMs": 186.4,
+          "meanMs": 227.5,
+          "sdMs": 109.5,
+          "p95Ms": 510.4,
+          "p99Ms": 582.0,
+          "minMs": 128.9,
+          "maxMs": 585.7,
+          "mbPerSecondAtMedian": 563
+        },
+        "B": {
+          "n": 80,
+          "medianMs": 174.4,
+          "meanMs": 215.3,
+          "sdMs": 126.8,
+          "p95Ms": 421.5,
+          "p99Ms": 755.3,
+          "minMs": 128.2,
+          "maxMs": 916.4,
+          "mbPerSecondAtMedian": 601
+        },
+        "changePercent": {
+          "medianMs": -6.4,
+          "p95Ms": -17.4,
+          "meanMs": -5.4
+        }
+      }
+    }
+  }
+}

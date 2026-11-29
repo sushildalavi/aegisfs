@@ -1,0 +1,9 @@
+100 MiB create, RF=3, 5 nodes, 4 rounds x 10 creates/arm/round (+1 warm-up each), fresh cluster per round
+first-5:
+  A          n=20  median=  194.9  mean=  223.5  sd=  81.2  p95=  372.6  p99=  426.9  min=  142.0  max=  440.5  MB/s(median)=538
+  B          n=20  median=  170.4  mean=  191.4  sd=  67.3  p95=  331.7  p99=  374.3  min=  131.1  max=  385.0  MB/s(median)=616
+  median change A->B: -12.6%
+sustained:
+  A          n=40  median=  204.8  mean=  246.2  sd= 120.3  p95=  550.6  p99=  578.5  min=  142.0  max=  581.0  MB/s(median)=512
+  B          n=40  median=  179.2  mean=  218.3  sd= 133.6  p95=  389.9  p99=  747.7  min=  131.1  max=  916.4  MB/s(median)=585
+  median change A->B: -12.5%
