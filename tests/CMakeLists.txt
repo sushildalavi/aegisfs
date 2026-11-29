@@ -14,6 +14,7 @@ set(AEGISFS_TEST_SRCS
   unit/threadpoolTest.cpp
   integration/clusterTest.cpp
   integration/replicationTest.cpp
+  integration/consistencyTest.cpp
   integration/securityTest.cpp
   integration/stripingTest.cpp
   concurrency/concurrencyTest.cpp

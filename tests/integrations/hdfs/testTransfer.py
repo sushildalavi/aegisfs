@@ -261,6 +261,19 @@ class JournalTests(Base):
         self.assertEqual(states["a"]["state"], "complete")
         self.assertNotIn("b", states)
 
+    def test_a_record_written_after_a_torn_line_is_kept(self):
+        state = os.path.join(self.tmp.name, "state")
+        with Journal(state, "j3") as j:
+            j.record("a", "complete", bytes=3, sha256="x")
+            path = j.path
+        with open(path, "a") as handle:
+            handle.write('{"item": "b", "sta')
+        with Journal(state, "j3") as j:
+            j.record("c", "complete", bytes=1, sha256="y")
+            states = j.last_states()
+        self.assertEqual(states["c"]["state"], "complete")
+        self.assertEqual(states["a"]["state"], "complete")
+
     def test_only_one_run_at_a_time(self):
         state = os.path.join(self.tmp.name, "state")
         with Journal(state, "j2"):

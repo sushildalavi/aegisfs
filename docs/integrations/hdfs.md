@@ -109,7 +109,7 @@ command, so if the create succeeded but the read-back failed or mismatched (`UNV
 `export-all` and `import-all` keep a JSON-lines journal, `job-<id>.jsonl`, in `state_dir`. The job
 id is a hash of the direction, NameNode URL, and the source and destination arguments, so repeating
 the same command resumes the same job. Each item is recorded as `started`, then `complete`,
-`failed`, `degraded` or `skipped`; each line is flushed and fsynced. A torn last line is ignored.
+`failed`, `degraded` or `skipped`; each line is flushed and fsynced. A torn last line is ignored, and the next run starts a new line so that later records are kept.
 A lock prevents two runs of one job at once.
 
 On a rerun:

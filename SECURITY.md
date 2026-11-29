@@ -22,11 +22,12 @@ Cluster:
 
 - One shared token grants every operation on every file, including node-to-node operations. There
   are no users or per-file permissions.
-- TLS handshakes run synchronously on the node's accept thread and use a one-second socket timeout.
-  An unauthenticated client can therefore occupy that thread briefly, but an idle connection cannot
-  block acceptance indefinitely. Outbound TLS handshakes are bounded by the dial timeout.
-- Headers of up to 16 MiB are read before the token is checked, and an authenticated request can ask
-  the node to allocate up to the 8 GiB payload limit. There is no rate limiting or connection quota.
+- A node serves requests on eight worker threads. A TLS handshake is given one second in total, but
+  a peer that completes it and then sends its request slowly can hold a worker, because the 30-second
+  timeout applies to each read. Enough such connections stall the node. Outbound TLS handshakes are
+  bounded only per read by the dial timeout.
+- Headers of up to 16 MiB are read before the token is checked. Requests other than uploads are
+  limited to 16 MiB of payload and uploads to 8 GiB. There is no rate limiting or connection quota.
 - `--host` accepts only an IPv4 address. Any other value, such as a host name, binds all interfaces.
 - Data on disk is not encrypted.
 
@@ -34,11 +35,10 @@ REST gateway and Compose files:
 
 - The gateway serves plain HTTP, listens on `0.0.0.0` by default and accepts every request when
   `AEGISFS_AUTH_TOKEN` is unset. It reads whole uploads into memory with no size limit.
-- `deploy/docker/compose.yaml` publishes the node ports, the gateway (token `change-me`), the
-  exporter, Prometheus and Grafana (default login) on all host interfaces. It is for a private
-  development machine.
+- `deploy/docker/compose.yaml` uses the gateway token `change-me` and Grafana's default login. Its
+  ports are published on the host's loopback interface only. It is for a development machine.
 - The development Cassandra service has no TLS or login, and the HDFS test cluster uses `simple`
-  authentication over HTTP. Those two publish their own ports on loopback only.
+  authentication over HTTP. Those also publish on loopback only.
 
 ## Local credentials
 

@@ -87,6 +87,28 @@ TEST_F(StorageFixture, RejectsWrongChecksum) {
   EXPECT_EQ(s.putSegment(fileId, "base.seg", "hello", wrong), Status::ChecksumMismatch);
 }
 
+// An unreadable manifest is damage, not an uncommitted file. Recovery must not delete the segments:
+// they may be the only copy, and repair can rewrite the manifest from a peer.
+TEST_F(StorageFixture, RecoveryKeepsSegmentsBehindADamagedManifest) {
+  const std::string fileId = makeFileId("damaged");
+  const std::string bytes = "payload";
+  {
+    StorageEngine s(directory);
+    ASSERT_EQ(s.init(), Status::Ok);
+    ASSERT_EQ(s.putSegment(fileId, "base.seg", bytes, sha256(bytes)), Status::Ok);
+  }
+  const std::string dir = directory + "/files/" + fileId;
+  std::ofstream(dir + "/manifest") << "not a manifest";
+
+  StorageEngine restarted(directory);
+  ASSERT_EQ(restarted.init(), Status::Ok);
+  Manifest m;
+  EXPECT_FALSE(restarted.loadManifest(fileId, m));
+  std::string kept;
+  ASSERT_EQ(restarted.readSegment(fileId, "base.seg", kept), Status::Ok);
+  EXPECT_EQ(kept, bytes);
+}
+
 TEST_F(StorageFixture, ManifestCommitAndReconstruct) {
   StorageEngine s(directory);
   ASSERT_EQ(s.init(), Status::Ok);

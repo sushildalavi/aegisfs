@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Dependency-free REST gateway for an AegisFS entry node."""
+import hmac
 import json
 import os
 import subprocess
@@ -41,7 +42,10 @@ def cli(*args):
 class Handler(BaseHTTPRequestHandler):
     server_version = "AegisFS-Gateway/0.1"
     def _authorized(self):
-        return not TOKEN or self.headers.get("Authorization", "") == "Bearer " + TOKEN
+        if not TOKEN:
+            return True
+        presented = self.headers.get("Authorization", "").encode("utf-8", "surrogateescape")
+        return hmac.compare_digest(presented, ("Bearer " + TOKEN).encode("utf-8"))
     def _reply(self, status, obj, content_type="application/json"):
         body = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
         self.send_response(status); self.send_header("Content-Type", content_type)

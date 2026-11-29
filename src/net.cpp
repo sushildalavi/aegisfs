@@ -7,6 +7,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -17,8 +18,10 @@
 
 #include <csignal>
 
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <utility>
@@ -31,7 +34,6 @@ std::mutex gTlsMu;
 TlsConfig tlsState;
 std::string gAuthToken;
 std::once_flag gTlsInit;
-constexpr int kTlsHandshakeTimeoutMs = 1000;
 void initTlsLibrary() {
   OPENSSL_init_ssl(0, nullptr);
   OPENSSL_init_crypto(0, nullptr);
@@ -169,11 +171,9 @@ Conn Conn::dial(const std::string& host, int port, int timeoutMs) {
       break;
     }
     if (errno == EINPROGRESS) {
-      fd_set wf;
-      FD_ZERO(&wf);
-      FD_SET(fd, &wf);
-      struct timeval tv{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
-      rc = select(fd + 1, nullptr, &wf, nullptr, &tv);
+      // poll, not select: select cannot describe descriptors numbered FD_SETSIZE or higher.
+      struct pollfd waiting{fd, POLLOUT, 0};
+      rc = ::poll(&waiting, 1, timeoutMs);
       if (rc > 0) {
         int err = 0;
         socklen_t el = sizeof(err);
@@ -215,6 +215,32 @@ Conn Conn::dial(const std::string& host, int port, int timeoutMs) {
   c.setRecvTimeout(timeoutMs);
   c.setSendTimeout(timeoutMs);
   return c;
+}
+
+bool Conn::handshake(int timeoutMs) {
+  if (fileDescriptor < 0) return false;
+  SSL* ssl = static_cast<SSL*>(sslHandle);
+  if (!ssl || SSL_is_init_finished(ssl)) return true;
+  // Non-blocking, so the deadline covers the whole exchange and not each read on its own.
+  const int flags = fcntl(fileDescriptor, F_GETFL, 0);
+  if (flags < 0 || fcntl(fileDescriptor, F_SETFL, flags | O_NONBLOCK) != 0) return false;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+  bool done = false;
+  while (true) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          deadline - std::chrono::steady_clock::now())
+                          .count();
+    if (left <= 0) break;
+    ERR_clear_error();
+    const int rc = SSL_accept(ssl);
+    if (rc == 1) { done = true; break; }
+    const int why = SSL_get_error(ssl, rc);
+    if (why != SSL_ERROR_WANT_READ && why != SSL_ERROR_WANT_WRITE) break;
+    struct pollfd waiting{fileDescriptor,
+                          static_cast<short>(why == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT), 0};
+    if (::poll(&waiting, 1, static_cast<int>(left)) < 0 && errno != EINTR) break;
+  }
+  return fcntl(fileDescriptor, F_SETFL, flags) == 0 && done;
 }
 
 bool Conn::writeAll(const void* buf, size_t len) {
@@ -422,14 +448,10 @@ Conn Listener::accept() {
   int one = 1;
   setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
   if (context) {
-    struct timeval tv{kTlsHandshakeTimeoutMs / 1000,
-                      (kTlsHandshakeTimeoutMs % 1000) * 1000};
-    setsockopt(cfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(cfd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     SSL* ssl = SSL_new(static_cast<SSL_CTX*>(context));
     if (!ssl) { ::close(cfd); return Conn(); }
     SSL_set_fd(ssl, cfd);
-    if (SSL_accept(ssl) != 1) { SSL_free(ssl); ::close(cfd); return Conn(); }
+    SSL_set_accept_state(ssl);
     return Conn(cfd, ssl);
   }
   return Conn(cfd);

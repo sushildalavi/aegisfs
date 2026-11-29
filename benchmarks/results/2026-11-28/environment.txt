@@ -1,0 +1,63 @@
+Snapshots taken between benchmark runs: load average, the busiest processes, running containers
+(three idle ones: PostgreSQL, Redis and Mailpit) and thermal state. The machine was charging on battery.
+
+## 2026-11-28 21:16:07 PST load: { 6.37 12.45 23.11 }
+ %CPU COMM
+ 49.5 Visual Studio Code.app Code Helper (Renderer)
+ 19.0 /sbin/launchd
+ 16.6 claude
+  8.1 /usr/libexec/xprotectd
+  7.7 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+  4.5 claude
+  4.3 /usr/sbin/coreaudiod
+running containers: 3
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+## 2026-11-28 21:17:55 PST load: { 11.10 11.78 21.51 }
+ %CPU COMM
+ 40.4 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 34.4 /SystemSiri AI.app Siri AI
+ 32.8 Visual Studio Code.app Code Helper (Renderer)
+ 18.1 /System/Library/PrivateFrameworks/TextInputUIMacHelper.framework/Versions/A/XPCServi
+ 17.7 /usr/libexec/containermanagerd_system
+ 15.5 /System/Library/PrivateFrameworks/AppleMediaServices.framework/Resources/amsaccounts
+  9.8 /usr/libexec/triald
+running containers: 3
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+## 2026-11-28 21:18:56 PST load: { 10.40 11.67 20.82 }
+ %CPU COMM
+ 31.6 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple
+ 31.5 /usr/libexec/avconferenced
+ 24.0 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 21.3 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXP
+ 11.0 Brave Browser.app Brave Browser Helper (Aperitif)
+  8.4 Visual Studio Code.app Code
+  7.4 /usr/sbin/coreaudiod
+running containers: 3
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+## 2026-11-28 21:20:25 PST load: { 8.20 10.75 19.55 }
+ %CPU COMM
+ 34.8 /usr/libexec/avconferenced
+ 28.4 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 23.8 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXP
+ 13.9 claude
+ 13.7 Brave Browser.app Brave Browser Helper (Aperitif)
+  9.3 /usr/sbin/coreaudiod
+  7.9 /usr/libexec/xprotectd
+running containers: 3
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+## 2026-11-28 21:21:25 PST load: { 5.67 9.56 18.51 }
+ %CPU COMM
+ 38.1 /usr/libexec/avconferenced
+ 36.9 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+ 28.6 Google Chrome.app Google Chrome
+ 25.3 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.fra
+ 22.2 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXP
+ 19.3 /System/Cryptexes/App/usr/libexec/AuthenticationServicesAgent
+ 15.9 /System/Library/CoreServices/Finder.app Finder
+running containers: 3
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded

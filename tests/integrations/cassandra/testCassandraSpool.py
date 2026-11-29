@@ -66,6 +66,16 @@ class SpoolTest(unittest.TestCase):
         report = self.spool.drain(lambda e: "done")
         self.assertEqual((report.done, report.rejected), (1, 1))
 
+    def test_an_event_queued_after_a_torn_line_is_not_lost_with_it(self):
+        self.spool.append({"n": 1})
+        with open(os.path.join(self.spool.dir, "pending.jsonl"), "a") as handle:
+            handle.write('{"n": 2, "oops')  # crash mid-write, no newline
+        self.spool.append({"n": 3})
+        seen = []
+        report = self.spool.drain(lambda e: seen.append(e["n"]) or "done")
+        self.assertEqual(seen, [1, 3])
+        self.assertEqual(report.rejected, 1)
+
     def test_batch_left_by_a_dead_drain_is_picked_up(self):
         os.makedirs(self.spool.dir, exist_ok=True)
         path = os.path.join(self.spool.dir, "draining-999999999-1.jsonl")  # no such process

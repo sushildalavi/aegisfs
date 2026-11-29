@@ -57,9 +57,12 @@ class Spool:
     def _append_lines(self, filename, lines):
         path = os.path.join(self.dir, filename)
         new_file = not os.path.exists(path)
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            os.write(fd, "".join(line + "\n" for line in lines).encode("utf-8"))
+            text = "".join(line + "\n" for line in lines)
+            if _ends_mid_line(fd):
+                text = "\n" + text  # keep a torn line from an earlier crash separate from these
+            os.write(fd, text.encode("utf-8"))
             os.fsync(fd)
         finally:
             os.close(fd)
@@ -194,6 +197,11 @@ class Spool:
                 self._fsync_dir()
         report.remaining = self.depth()
         return report
+
+
+def _ends_mid_line(fd):
+    size = os.fstat(fd).st_size
+    return size > 0 and os.pread(fd, 1, size - 1) != b"\n"
 
 
 def _pid_of(name):

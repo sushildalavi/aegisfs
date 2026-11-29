@@ -32,53 +32,53 @@ services:
   node0:
     <<: *node
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node0", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node0"]
-    ports: ["${AEGISFS_PORT0:-9100}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT0:-9100}:9100"]
     volumes: ["node0-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
   node1: &joiner
     <<: *node
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node1", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node1", "--seeds", "node0:9100"]
-    ports: ["${AEGISFS_PORT1:-9101}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT1:-9101}:9100"]
     volumes: ["node1-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
     depends_on: [node0]
   node2:
     <<: *joiner
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node2", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node2", "--seeds", "node0:9100"]
-    ports: ["${AEGISFS_PORT2:-9102}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT2:-9102}:9100"]
     volumes: ["node2-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
   node3:
     <<: *joiner
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node3", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node3", "--seeds", "node0:9100"]
-    ports: ["${AEGISFS_PORT3:-9103}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT3:-9103}:9100"]
     volumes: ["node3-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
   node4:
     <<: *joiner
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node4", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node4", "--seeds", "node0:9100"]
-    ports: ["${AEGISFS_PORT4:-9104}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT4:-9104}:9100"]
     volumes: ["node4-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
   node5:
     <<: *joiner
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node5", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node5", "--seeds", "node0:9100"]
-    ports: ["${AEGISFS_PORT5:-9105}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT5:-9105}:9100"]
     volumes: ["node5-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
   node6:
     <<: *joiner
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node6", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node6", "--seeds", "node0:9100"]
-    ports: ["${AEGISFS_PORT6:-9106}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT6:-9106}:9100"]
     volumes: ["node6-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
   node7:
     <<: *joiner
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node7", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node7", "--seeds", "node0:9100"]
-    ports: ["${AEGISFS_PORT7:-9107}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT7:-9107}:9100"]
     volumes: ["node7-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
   node8:
     <<: *joiner
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node8", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node8", "--seeds", "node0:9100"]
-    ports: ["${AEGISFS_PORT8:-9108}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT8:-9108}:9100"]
     volumes: ["node8-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
   node9:
     <<: *joiner
     command: ["serve", "--data", "/data", "--host", "0.0.0.0", "--port", "9100", "--advertise", "node9", "--probe-interval-ms", "1000", "--suspect-ms", "6000", "--id", "node9", "--seeds", "node0:9100"]
-    ports: ["${AEGISFS_PORT9:-9109}:9100"]
+    ports: ["127.0.0.1:${AEGISFS_PORT9:-9109}:9100"]
     volumes: ["node9-data:/data", "${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
 
   gateway:
@@ -92,7 +92,7 @@ services:
       AEGISFS_TOKEN_FILE: /creds/token
       GATEWAY_PORT: "8080"
       AEGISFS_AUTH_TOKEN: "change-me"
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
     volumes: ["${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
     depends_on: [node0]
     networks: [aegis]
@@ -107,7 +107,7 @@ services:
       AEGISFS_TLS_CA: /creds/ca.pem
       AEGISFS_TOKEN_FILE: /creds/token
       EXPORTER_PORT: "9108"
-    ports: ["19108:9108"]
+    ports: ["127.0.0.1:19108:9108"]
     volumes: ["${AEGISFS_CREDS_DIR:-../../.dev}:/creds:ro"]
     depends_on: [node0]
     networks: [aegis]
@@ -116,13 +116,13 @@ services:
     image: prom/prometheus:v2.53.0
     volumes:
       - ../../extensions/metrics/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-    ports: ["9090:9090"]
+    ports: ["127.0.0.1:9090:9090"]
     depends_on: [exporter]
     networks: [aegis]
 
   grafana:
     image: grafana/grafana:11.1.0
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus]
     networks: [aegis]
 

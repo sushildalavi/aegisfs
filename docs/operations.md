@@ -110,8 +110,9 @@ docker compose -f deploy/docker/compose.yaml down        # add -v to delete the 
 If `.dev/` already holds a certificate without those names, remove it or point `AEGISFS_DEV_DIR` and
 `AEGISFS_CREDS_DIR` at a new directory.
 
-This file publishes its ports on all host interfaces and sets the gateway token to `change-me`.
-Edit both before using it anywhere other than a private machine. See [SECURITY.md](../SECURITY.md).
+This file publishes its ports on the host's loopback interface and sets the gateway token to
+`change-me`. Change the token before using it anywhere other than a private machine. See
+[SECURITY.md](../SECURITY.md).
 
 `scripts/checks/composeSmokeTest.sh` and `scripts/checks/networkFaultTest.sh` start this stack with
 their own credentials in `.dev-compose/` and finish with `docker compose down -v`, which deletes the
@@ -147,6 +148,6 @@ source and import `extensions/metrics/grafana/dashboard.json`.
 | `UNAUTHORIZED` | token missing or different | use the cluster's token file |
 | `create` returns `DEGRADED` | fewer than three replicas committed | restore nodes and check `ls <name>` |
 | `create` returns `CHECKSUM_MISMATCH` | a replica rejected bytes or metadata that do not match its committed operation | inspect the node log and `ls <name>`; do not assume the create was committed |
-| `get` returns `STALE` | no replica has this client's latest write yet | retry |
+| `get` returns `STALE` | no reachable replica holds the file's base and every append this client was acknowledged | retry after repair, or restore the node that holds them; `merge` repairs reachable replicas |
 | `merge` or `append` returns `CONFLICT` | two replicas hold different base segments | compare with `getFromReplica` and repair by hand |
 | a node fails to start | port in use, or unreadable certificate files | find the process holding the port |

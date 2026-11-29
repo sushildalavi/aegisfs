@@ -142,3 +142,58 @@ TEST(ManifestTest, OrderStableAcrossSerialize) {
   ASSERT_EQ(a.size(), b.size());
   for (size_t i = 0; i < a.size(); ++i) EXPECT_EQ(a[i]->opId, b[i]->opId);
 }
+
+TEST(ManifestTest, RangesRoundTripThroughContainsOps) {
+  Manifest m;
+  for (uint64_t n : {1, 2, 3, 7, 9, 10}) {
+    SegmentRef s;
+    s.opId = "p#" + std::to_string(n);
+    s.diskName = "seg" + std::to_string(n);
+    ASSERT_TRUE(m.addSegment(s));
+  }
+  EXPECT_EQ(encodeRanges({}), "");
+  EXPECT_EQ(encodeRanges({1, 2, 3, 7, 9, 10}), "1-3,7,9-10");
+  EXPECT_TRUE(m.containsOps("p#", ""));
+  EXPECT_TRUE(m.containsOps("p#", "1-3,7,9-10"));
+  EXPECT_FALSE(m.containsOps("p#", "1-4"));
+  EXPECT_FALSE(m.containsOps("p#", "8"));
+  EXPECT_FALSE(m.containsOps("q#", "1"));
+}
+
+TEST(ManifestTest, MalformedOrHugeRangesAreRejected) {
+  Manifest m;
+  SegmentRef s;
+  s.opId = "p#1";
+  s.diskName = "seg1";
+  ASSERT_TRUE(m.addSegment(s));
+  for (const char* bad : {"x", "1-", "-1", "1,", ",1", "2-1", "1-x", "1 ", "99999999999999999999999"})
+    EXPECT_FALSE(m.containsOps("p#", bad)) << bad;
+  EXPECT_FALSE(m.containsOps("p#", "0-18446744073709551615"));
+}
+
+TEST(ManifestTest, ReorderAdoptsOnlyASmallerOrderingOfTheSameBytes) {
+  Manifest m;
+  SegmentRef s;
+  s.opId = "op";
+  s.diskName = "seg";
+  s.size = 4;
+  s.lamportTs = 20;
+  s.clientSeq = 2;
+  ASSERT_TRUE(m.addSegment(s));
+  const uint64_t version = m.version;
+
+  SegmentRef later = s;
+  later.lamportTs = 30;
+  EXPECT_FALSE(m.reorder(later));
+  SegmentRef otherBytes = s;
+  otherBytes.lamportTs = 5;
+  otherBytes.size = 5;
+  EXPECT_FALSE(m.reorder(otherBytes));
+
+  SegmentRef earlier = s;
+  earlier.lamportTs = 10;
+  EXPECT_TRUE(m.reorder(earlier));
+  EXPECT_EQ(m.segments.front().lamportTs, 10u);
+  EXPECT_EQ(m.version, version);
+  EXPECT_FALSE(m.reorder(earlier));
+}

@@ -66,9 +66,10 @@ jobs:
           sudo apt-get install -y cmake ninja-build clang libssl-dev
       - name: Configure (TSan)
         run: cmake -S . -B build-tsan -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug -DAEGISFS_ENABLE_TSAN=ON
-      - name: Build concurrency + membership tests
-        run: cmake --build build-tsan --target concurrencyTest membershipTest
+      - name: Build concurrency, membership and consistency tests
+        run: cmake --build build-tsan --target concurrencyTest membershipTest consistencyTest
       - name: Run under ThreadSanitizer
         run: |
           TSAN_OPTIONS="halt_on_error=1" ./build-tsan/tests/concurrencyTest
           TSAN_OPTIONS="halt_on_error=1" ./build-tsan/tests/membershipTest
+          TSAN_OPTIONS="halt_on_error=1" ./build-tsan/tests/consistencyTest

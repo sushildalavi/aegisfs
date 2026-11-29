@@ -1,8 +1,42 @@
 # Benchmarks
 
-These are historical results recorded on one laptop, with the raw data committed under
-`benchmarks/`. They were not re-measured for the current commit. Compare numbers only within one
-table.
+Everything here was measured on one laptop, with raw data committed under `benchmarks/`. The first
+section was measured on 2026-11-28. The later sections are earlier, historical results that were not
+re-measured. Compare numbers only within one table.
+
+## 100 MiB create, re-measured on 2026-11-28
+
+The same harness and workload as the historical comparison below (`benchmarks/compareBuilds.py`,
+four rounds of one warm-up and ten timed 100 MiB creates per build, five process-local nodes, three
+replicas, TLS and token off), run twice for each pair. Apple M3, 16 GB, macOS 27.2.1, Apple clang
+21.0.0, `RelWithDebInfo`. An editor and other applications were running, with a one-minute load
+average between 5.7 and 11.1. Raw samples, harness output, a summary and environment snapshots are in
+`benchmarks/results/2026-11-28/`.
+
+The write-path changes, commit `5f95de8` against `087e7e8` (n=80 per build, pooled):
+
+| 100 MiB create | `5f95de8` | `087e7e8` | Change | Run 1 | Run 2 |
+|---|---|---|---|---|---|
+| Median | 532 ms | 264 ms | -50.5% | -46.9% | -53.8% |
+| p95 | 2907 ms | 1023 ms | -64.8% | -58.2% | -63.8% |
+| Throughput at the median | 197 MB/s | 398 MB/s | +102% | | |
+
+The median improvement agrees with the historical -48.8%. Absolute latencies and especially the tail
+differ a good deal between the two runs and from the historical run (p95 of 1.0 s after the changes
+here, 294 ms then), so quote the median and treat the tail as noisy.
+
+The consistency and robustness fixes made on this date, `ccb7c14` (before) against `8fdd1bb`
+(after):
+
+| 100 MiB create, n=80 per build | `ccb7c14` | `8fdd1bb` | Change | Run 1 | Run 2 |
+|---|---|---|---|---|---|
+| Median | 186 ms | 174 ms | -6.4% | -12.5% | -3.0% |
+| p95 | 510 ms | 422 ms | -17.4% | -29.2% | +11.1% |
+| p99 | 582 ms | 755 ms | | | |
+
+The differences change sign between runs and are within the noise. The conclusion is that no
+regression in create latency was measured, not that the fixes made it faster. The workload does not
+exercise appends or reads, where the fixes add work to retries and to choosing a replica.
 
 **Machine:** Apple M3 (8 cores), 16 GB RAM, macOS, Apple clang, `RelWithDebInfo`. All nodes and
 clients ran on that host over loopback, and each client operation was a separate `aegisfs` process.
@@ -12,7 +46,7 @@ fsync, rename and manifest commit on each, with checksums verified and `status=O
 `fsync` on macOS does not force data to the physical media (that needs `F_FULLFSYNC`), so absolute
 write times are friendlier than they would be with a real flush.
 
-## 100 MiB create, before and after the write-path changes
+## 100 MiB create, before and after the write-path changes (historical)
 
 `benchmarks/compareBuilds.py` runs two binaries on separate, fresh five-node clusters, one cluster
 at a time, alternating which goes first. This run used four rounds of one warm-up and ten timed

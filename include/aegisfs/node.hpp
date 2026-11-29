@@ -44,6 +44,9 @@ struct NodeConfig {
   // When false the node never probes its peers, so it never marks one suspect or failed. Tests use
   // this to hold a membership view still while they inject a fault; leave it on otherwise.
   bool failureDetectionEnabled{true};
+  // When false the maintenance loop does not push, pull or delete segments. Tests use this to hold
+  // replicas in a chosen state and then run reconcilePlacement() or antiEntropy() by hand.
+  bool repairEnabled{true};
 };
 
 // A single AegisFS process: storage replica + request coordinator + membership participant.
@@ -122,6 +125,8 @@ class Node {
                              const std::string& createOp, const SegmentRef& seg,
                              const std::string& srcPath, bool srcVerified = false,
                              bool keepSource = false);
+  // Under the per-file lock, adopt `seg`'s ordering if it sorts the stored operation earlier.
+  Status adoptOrdering(const std::string& fileId, const SegmentRef& seg);
   // Same, but acquires the per-file lock for the (short, purely-local) critical section.
   // Coordinators use this for self-writes so they never hold a lock across network fan-out.
   Status applyLocalLocked(const std::string& fileId, const std::string& filename,

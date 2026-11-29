@@ -54,6 +54,10 @@ class Conn {
   bool writeAll(const void* buf, size_t len);
   bool readAll(void* buf, size_t len);
 
+  // Finishes the TLS handshake of an accepted connection, giving up after `timeoutMs` in total
+  // however the peer paces its bytes. True immediately when the connection is not using TLS.
+  bool handshake(int timeoutMs = 1000);
+
   void setRecvTimeout(int ms);
   void setSendTimeout(int ms);
 
@@ -109,7 +113,8 @@ class Listener {
   static Listener bind(const std::string& host, int port, int backlog = 128);
   bool valid() const { return fileDescriptor.load() >= 0; }
   int port() const { return portNumber; }
-  // Accept one connection (blocking). Returns invalid Conn on error/shutdown.
+  // Accept one connection (blocking). Returns invalid Conn on error/shutdown. With TLS on, the
+  // caller runs handshake() before using it, so that a slow peer never holds up this call.
   Conn accept();
   // Race-free close: can be called from another thread to unblock accept() during shutdown.
   void close();

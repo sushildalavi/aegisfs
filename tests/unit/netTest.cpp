@@ -1,6 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <fcntl.h>
+#include <sys/resource.h>
+#include <sys/select.h>
+#include <unistd.h>
+
+#include <algorithm>
 #include <thread>
+#include <vector>
 
 #include "aegisfs/net.hpp"
 
@@ -108,4 +115,34 @@ TEST(NetTest, StreamingRoundTrip) {
   server.join();
   ASSERT_EQ(received.size(), N);
   for (size_t i = 0; i < N; ++i) ASSERT_EQ(static_cast<unsigned char>(received[i]), i & 0xFF);
+}
+
+// A busy node holds more descriptors than select() can describe, so dialing must not depend on it.
+TEST(NetTest, DialWorksWhenDescriptorNumbersExceedTheSelectLimit) {
+  rlimit limit{};
+  ASSERT_EQ(::getrlimit(RLIMIT_NOFILE, &limit), 0);
+  const rlim_t wanted = FD_SETSIZE + 64;
+  if (limit.rlim_max != RLIM_INFINITY && limit.rlim_max < wanted)
+    GTEST_SKIP() << "descriptor limit is too low";
+  rlimit raised = limit;
+  raised.rlim_cur = std::max(limit.rlim_cur, wanted);
+  ASSERT_EQ(::setrlimit(RLIMIT_NOFILE, &raised), 0);
+
+  Listener l = Listener::bind("127.0.0.1", 0);
+  ASSERT_TRUE(l.valid());
+  std::vector<int> held;
+  while (held.empty() || held.back() < FD_SETSIZE) {
+    int fd = ::open("/dev/null", O_RDONLY);
+    ASSERT_GE(fd, 0);
+    held.push_back(fd);
+  }
+  std::thread server([&] { Conn c = l.accept(); });
+  {
+    Conn c = Conn::dial("127.0.0.1", l.port(), 2000);
+    EXPECT_TRUE(c.valid());
+    EXPECT_GE(c.fd(), FD_SETSIZE);
+  }
+  server.join();
+  for (int fd : held) ::close(fd);
+  ::setrlimit(RLIMIT_NOFILE, &limit);
 }
