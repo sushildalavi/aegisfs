@@ -11,9 +11,9 @@ The properties the code is meant to keep, and the tests that check each one. Tes
 | I4 | Nodes with the same membership view compute the same replica set. | `RingTest.AgreementAcrossNodes` |
 | I5 | Only the first `create` of a name succeeds; later ones return `ALREADY_EXISTS`. | `Integration.FirstCreateOnly` |
 | I6 | `append` to a missing file fails and never creates it. | `Integration.AppendMissingFileErrors` |
-| I7 | A client's appends appear in the order it issued them on every replica, including when it changes coordinators. | `ManifestTest.PerClientOrder`, `Integration.RepeatedAppendAccumulates`, `Replication.MultiClientAppendsAllPresentOrdered`, `Replication.AppendsRemainOrderedAcrossCoordinators` |
+| I7 | A client's acknowledged appends appear in the order it issued them on every replica, including when it changes coordinators. | `ManifestTest.PerClientOrder`, `Integration.RepeatedAppendAccumulates`, `Replication.MultiClientAppendsAllPresentOrdered`, `Replication.AppendsRemainOrderedAcrossCoordinators`, `Consistency.ReadNeverOmitsAnAcknowledgedAppend` |
 | I8 | A retried operation (same op id) is applied at most once. | `ManifestTest.Idempotent`, `Replication.IdempotentReplay` |
-| I9 | `get` returns the calling client's own acknowledged appends. Not met after some partial failures, see the README's known limitations. | `Replication.ReadYourWrites`, `Replication.WatermarkAdvances` |
+| I9 | A successful `get` contains every append acknowledged to the calling `Client` object; otherwise it is `STALE`. | `Replication.ReadYourWrites`, `Replication.AcknowledgedAppendsAreTracked`, `Consistency.ReadNeverOmitsAnAcknowledgedAppend` |
 | I10 | Segment checksums are verified on write, read and replication. | `StorageFixture.ChecksumRoundTrip`, `StorageFixture.RejectsWrongChecksum`, `Integration.CreateGetByteIdentical` |
 | I11 | A crash between writing a segment and committing its manifest leaves no torn file. | `StorageFixture.CrashRecoveryDropsOrphanSegment` |
 | I12 | After a successful `merge` on a quiet cluster, all replicas hold identical bytes. | `Replication.MergeMakesReplicasIdentical` |
@@ -37,6 +37,10 @@ The properties the code is meant to keep, and the tests that check each one. Tes
 | I30 | Every request must carry the cluster token, TLS clients verify the server certificate and host, and a client or node without credentials cannot talk to the cluster. | `Security.TokenIsRequiredOnEveryRequest`, `Security.AuthTokenComparison`, `Security.TlsClusterWorksAndRejectsOutsiders`, `Security.MutualTlsRejectsClientsWithoutACertificate`, `scripts/checks/reliabilityTest.sh` |
 | I31 | A file larger than the stripe size is split into chunk files placed independently by the ring, reads back byte-identical from any client, and keeps first-create-wins and append order. | `Striping.LargeFileIsSplitSpreadAndReadBackIdentical`, `Striping.AppendsToAStripedFileKeepTheirOrder`, `Striping.OnlyTheFirstCreateOfAStripedNameWins`, `Striping.SmallFilesAreStoredWholeAndUnchanged` |
 | I32 | Against real containers: an isolated node is detected as FAILED and rejoins after healing, reads and writes continue under 15% packet loss and 80 ms latency without corruption or false failures, and one broken link does not get a healthy node declared dead. | `scripts/checks/networkFaultTest.sh` |
+| I33 | A retried write reports `OK` only when every designated replica holds it, and the retry sends it to those that do not. | `Consistency.RetryOfADegradedAppendStaysDegraded`, `Consistency.RetryCompletesReplicationOfAPartialAppend` |
+| I34 | Replicas holding one operation with different orderings converge on one. | `Consistency.MergeSettlesTwoOrderingsOfOneOperation`, `Consistency.AntiEntropySettlesTwoOrderingsOfOneOperation`, `ManifestTest.ReorderAdoptsOnlyASmallerOrderingOfTheSameBytes` |
+| I35 | A read is never served from a replica that lacks the file's base segment. | `Consistency.ReplicaWithoutTheBaseNeverServesARead` |
+| I36 | A node handing a file off does not delete an operation that arrived during the hand-off. | `Consistency.HandOffKeepsAnOperationThatArrivesWhileItRuns` |
 
 ## What is and is not covered
 
@@ -55,11 +59,11 @@ Not covered by any test today:
 
 ## Known gaps
 
-These cases break, or weaken, a property above. No test in the repository covers them. They are
-described in the [README](../README.md#known-limitations).
+These cases weaken a property above. No test in the repository covers them. See also the
+[README](../README.md#known-limitations).
 
-- I7: appends from different clients are not linearizable; their deterministic Lamport order is not
-  wall-clock order.
+- A reader that did not issue them can see a later append before an earlier one has reached the
+  replica it reads from.
 - Handoff and repair are asynchronous, so a placement change can be temporarily under-replicated
   while reconciliation is still running.
 - There is no dedicated failure-injection regression for a hand-off interrupted by a segment transfer

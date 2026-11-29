@@ -247,11 +247,11 @@ void Node::hReplicate(Conn& c, Fields& h, uint64_t plen, bool isBase) {
       if (committed.opId != seg.opId) continue;
       Status discard = discardPayload(c, plen);
       if (!isOk(discard)) return;
-      bool same = committed.kind == seg.kind && committed.clientId == seg.clientId &&
-                  committed.clientSeq == seg.clientSeq &&
-                  committed.size == seg.size &&
-                  committed.sha == seg.sha && committed.diskName == seg.diskName;
-      repl::sendReply(c, same ? Status::Ok : Status::ChecksumMismatch);
+      if (!committed.sameContent(seg)) {
+        repl::sendReply(c, Status::ChecksumMismatch);
+        return;
+      }
+      repl::sendReply(c, adoptOrdering(fileId, seg));
       return;
     }
   }
@@ -334,8 +334,6 @@ void Node::hFetchSegment(Conn& c, Frame& fr) {
 
 void Node::hGetFromReplica(Conn& c, Frame& fr) {
   std::string filename = fr.header.getOr("file");
-  std::string clientId = fr.header.getOr("clientId");
-  uint64_t requiredSeq = fr.header.getU64("requiredSeq");
   std::string fileId = makeFileId(filename);
   Manifest m;
   if (!storageEngine->loadManifest(fileId, m)) {
@@ -344,15 +342,10 @@ void Node::hGetFromReplica(Conn& c, Frame& fr) {
     writeFrame(c, MsgType::Reply, h, "");
     return;
   }
-  if (!clientId.empty() && requiredSeq > 0) {
-    uint64_t maxSeq = 0;
-    for (const auto& s : m.segments) {
-      if (s.clientId == clientId) maxSeq = std::max(maxSeq, s.clientSeq);
-    }
-    if (maxSeq < requiredSeq) {
-      repl::sendReply(c, Status::Stale);
-      return;
-    }
+  if (!m.hasBase() || !m.containsOps(fr.header.getOr("requiredPrefix"),
+                                     fr.header.getOr("requiredOps"))) {
+    repl::sendReply(c, Status::Stale);
+    return;
   }
   uint64_t total = m.totalSize();
   // Verify every segment's checksum before sending anything: reconstruct()'s sink is called as
@@ -566,7 +559,9 @@ Status Node::applySegmentLocal(const std::string& fileId, const std::string& fil
   // Lock-free: the caller holds the per-file lock. Enforces idempotency and first-create-only.
   Manifest m;
   bool have = storageEngine->loadManifest(fileId, m);
-  if (have && m.hasOp(seg.opId)) return Status::Ok;  // idempotent replay
+  if (have && m.hasOp(seg.opId)) {  // idempotent replay
+    return m.reorder(seg) ? storageEngine->commitManifest(m) : Status::Ok;
+  }
   if (seg.kind == SegKind::Base && have) {
     for (const auto& s : m.segments) {
       if (s.kind == SegKind::Base && s.opId != seg.opId) return Status::AlreadyExists;
@@ -603,6 +598,14 @@ Status Node::applySegmentLocal(const std::string& fileId, const std::string& fil
   }
   markScrubbed(fileId, /*overwrite=*/false);
   return storageEngine->commitManifest(m);
+}
+
+Status Node::adoptOrdering(const std::string& fileId, const SegmentRef& seg) {
+  auto lk = fileLock(fileId);
+  std::lock_guard<std::mutex> g(*lk);
+  Manifest m;
+  if (!storageEngine->loadManifest(fileId, m)) return Status::NotFound;
+  return m.reorder(seg) ? storageEngine->commitManifest(m) : Status::Ok;
 }
 
 Status Node::applyLocalLocked(const std::string& fileId, const std::string& filename,
@@ -756,7 +759,10 @@ Status Node::authoritativeManifest(const std::string& filename, Manifest& out,
       } else {
         for (const auto& s : m.segments) {
           if (merged.addSegment(s)) continue;
-          if (merged.hasOp(s.opId)) continue;  // idempotent replay of an already-known op
+          if (merged.hasOp(s.opId)) {  // already known, possibly with a different ordering
+            merged.reorder(s);
+            continue;
+          }
           // addSegment refused this op for a reason other than "already have it": either a
           // disk-name collision or, most importantly, a second Base under a different opId.
           // That means two replicas disagree about which write actually "created" this file:
@@ -807,43 +813,46 @@ void Node::hAppend(Conn& c, Fields& h, uint64_t plen) {
     return;
   }
 
-  // idempotent retry
-  if (auth.hasOp(opId)) {
-    fs::remove(tmp);
-    Fields reply;
-    reply.set("note", "idempotent");
-    for (const auto& existing : auth.segments) {
-      if (existing.opId == opId) {
-        reply.setU64("clientSeq", existing.clientSeq);
-        reply.set("opId", existing.opId);
-        break;
-      }
-    }
-    repl::sendReply(c, Status::Ok, reply);
-    return;
-  }
-  // per-client sequence = max existing for this client + 1
-  uint64_t seq = 0;
-  for (const auto& s : auth.segments)
-    if (s.clientId == clientId) seq = std::max(seq, s.clientSeq);
-  seq += 1;
+  // The client may have been acknowledged operations that no reachable replica holds right now.
+  // Its latest Lamport time keeps this one sorted after them.
+  observeLamport(h.getU64("afterLamport"));
 
+  // A retry of an operation some replica already holds keeps that copy's ordering and is sent to
+  // every designated replica again, so its status counts real copies like a first attempt does.
   SegmentRef seg;
-  seg.kind = SegKind::Append;
-  seg.opId = opId;
-  seg.clientId = clientId;
-  seg.clientSeq = seq;
-  seg.lamportTs = nextLamport();
-  seg.size = plen;
-  seg.sha = sha;
-  seg.diskName = "append-" + sanitize(opId) + ".seg";
+  const SegmentRef* stored = nullptr;
+  for (const auto& existing : auth.segments)
+    if (existing.opId == opId) stored = &existing;
+  if (stored) {
+    if (stored->kind != SegKind::Append || stored->clientId != clientId || stored->size != plen ||
+        stored->sha != sha) {
+      fs::remove(tmp);
+      repl::sendReply(c, Status::Conflict);
+      return;
+    }
+    seg = *stored;
+  } else {
+    // per-client sequence = max existing for this client + 1
+    uint64_t seq = 0;
+    for (const auto& s : auth.segments)
+      if (s.clientId == clientId) seq = std::max(seq, s.clientSeq);
+    seg.kind = SegKind::Append;
+    seg.opId = opId;
+    seg.clientId = clientId;
+    seg.clientSeq = seq + 1;
+    seg.lamportTs = nextLamport();
+    seg.size = plen;
+    seg.sha = sha;
+    seg.diskName = "append-" + sanitize(opId) + ".seg";
+  }
 
   auto reps = replicasFor(filename);
   int committed = fanout(reps, fileId, filename, auth.createOpId, seg, tmp, plen, false);
   fs::remove(tmp);
   Fields reply;
   reply.setI64("committed", committed);
-  reply.setU64("clientSeq", seq);
+  reply.setU64("clientSeq", seg.clientSeq);
+  reply.setU64("lamport", seg.lamportTs);
   reply.set("opId", opId);
   // OK means every one of the rf designated replicas committed. If the ring currently has fewer
   // than rf members there are fewer designated replicas, and that is still a degraded write.
@@ -857,14 +866,15 @@ void Node::hGet(Conn& c, Frame& fr) {
   ScopedTimer timer("get");
   Metrics::instance().incr("op.get");
   std::string filename = fr.header.getOr("file");
-  std::string clientId = fr.header.getOr("clientId", "anon");
-  uint64_t requiredSeq = fr.header.getU64("requiredSeq");
+  const std::string requiredPrefix = fr.header.getOr("requiredPrefix");
+  const std::string requiredOps = fr.header.getOr("requiredOps");
   bool quorumRead = fr.header.getOr("readMode") == "quorum";
   std::string fileId = makeFileId(filename);
   auto reps = replicasFor(filename);
   int quorumCandidates = 0;
 
-  // choose a replica whose manifest satisfies the read-your-writes watermark
+  // Serve the most complete replica that holds the base and every append this client was
+  // acknowledged.
   std::string chosenAddr;
   Manifest chosen;
   bool haveFile = false;
@@ -872,18 +882,15 @@ void Node::hGet(Conn& c, Frame& fr) {
     Manifest m;
     if (!isOk(repl::fetchManifest(r.address, fileId, m))) continue;
     haveFile = true;
-    uint64_t maxseq = 0;
-    for (const auto& s : m.segments)
-      if (s.clientId == clientId) maxseq = std::max(maxseq, s.clientSeq);
-    if (maxseq >= requiredSeq) ++quorumCandidates;
-    if (maxseq >= requiredSeq && (!quorumRead || chosenAddr.empty() || m.version > chosen.version)) {
+    if (!m.hasBase() || !m.containsOps(requiredPrefix, requiredOps)) continue;
+    ++quorumCandidates;
+    if (chosenAddr.empty() || m.version > chosen.version) {
       chosenAddr = r.address;
       chosen = m;
     }
   }
   if (quorumRead) {
-    // A quorum read requires a majority of replica manifests before serving bytes. The
-    // highest-version manifest among that quorum is selected; repair remains an explicit merge.
+    // A quorum read requires a majority of replica manifests to qualify before serving bytes.
     int required = static_cast<int>(reps.size() / 2) + 1;
     if (quorumCandidates < required) chosenAddr.clear();
   }
@@ -915,8 +922,8 @@ void Node::hGet(Conn& c, Frame& fr) {
   }
   Fields req;
   req.set("file", filename);
-  req.set("clientId", clientId);
-  req.setU64("requiredSeq", requiredSeq);
+  req.set("requiredPrefix", requiredPrefix);
+  req.set("requiredOps", requiredOps);
   writeFrame(rc, MsgType::GetFromReplica, req, "");
   MsgType rt; Fields rh; uint64_t rplen = 0;
   if (!isOk(readMessageHead(rc, rt, rh, rplen))) {
@@ -967,7 +974,7 @@ void Node::hMerge(Conn& c, Frame& fr) {
     Manifest m;
     if (!isOk(repl::fetchManifest(r.address, fileId, m))) continue;
     for (const auto& seg : auth.segments) {
-      if (m.hasOp(seg.opId)) continue;
+      if (m.hasOp(seg.opId) && !m.wouldReorder(seg)) continue;
       // find a source replica that has this op's segment
       std::string srcAddr;
       for (const auto& s : live) {
@@ -1120,8 +1127,10 @@ void Node::maintenanceLoop() {
   while (running) {
     auto failed = membershipTable->tick(static_cast<uint64_t>(config.suspectMs),
                                     static_cast<uint64_t>(config.reapMs));
-    reconcilePlacement();
-    antiEntropy();
+    if (config.repairEnabled) {
+      reconcilePlacement();
+      antiEntropy();
+    }
     // GC stale staging files left by a coordinator that crashed mid-spool (>60s old).
     {
       std::error_code ec;
@@ -1189,8 +1198,10 @@ void Node::antiEntropy() {
       if (r.nodeId == membershipTable->selfId()) continue;
       Manifest pm;
       if (!isOk(repl::fetchManifest(r.address, m.fileId, pm))) continue;
-      for (const auto& seg : pm.segments)
+      for (const auto& seg : pm.segments) {
         if (!m.hasOp(seg.opId)) need.push_back(seg);
+        else if (m.wouldReorder(seg) && isOk(adoptOrdering(m.fileId, seg))) m.reorder(seg);
+      }
     }
     if (need.empty()) continue;
 
@@ -1257,7 +1268,7 @@ void Node::reconcilePlacement() {
       bool have = isOk(repl::fetchManifest(r.address, m.fileId, rm));
       bool complete = true;
       for (const auto& seg : m.segments) {
-        if (have && rm.hasOp(seg.opId)) continue;
+        if (have && rm.hasOp(seg.opId) && !rm.wouldReorder(seg)) continue;
         int fd = -1;
         std::function<size_t(char*, size_t)> src;
         std::string path = storageEngine->dataDir() + "/files/" + m.fileId + "/" + seg.diskName;
@@ -1273,6 +1284,19 @@ void Node::reconcilePlacement() {
     // the full file, drop our local copy.
     if (!selfIsReplica && !reps.empty() &&
         confirmed == static_cast<int>(reps.size())) {
+      fault::crashPoint("handoff.beforeDelete");
+      // An operation can arrive while the pushes above are running, from a coordinator whose
+      // view still lists this node. Delete only if what is stored now is what was handed over;
+      // otherwise the next cycle pushes the rest first.
+      auto lk = fileLock(m.fileId);
+      std::lock_guard<std::mutex> g(*lk);
+      Manifest now;
+      if (!storageEngine->loadManifest(m.fileId, now)) continue;
+      const bool handedOver =
+          std::all_of(now.segments.begin(), now.segments.end(), [&](const SegmentRef& s) {
+            return m.hasOp(s.opId) && !m.wouldReorder(s);
+          });
+      if (!handedOver) continue;
       storageEngine->removeFile(m.fileId);
       Metrics::instance().incr("handoffDelete");
     }

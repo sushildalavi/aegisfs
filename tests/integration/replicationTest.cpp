@@ -28,7 +28,7 @@ std::string makeTextFile(const std::string& tag, const std::string& text) {
 }  // namespace
 
 // Read-your-writes: a client's appends are visible on a subsequent get issued through a
-// DIFFERENT entry node, because the coordinator only serves a replica meeting the watermark.
+// DIFFERENT entry node, because the coordinator only serves a replica that holds all of them.
 TEST(Replication, ReadYourWrites) {
   Cluster cl(5);
   ASSERT_TRUE(cl.awaitConvergence(5));
@@ -291,17 +291,18 @@ TEST(Replication, MultiClientAppendsAllPresentOrdered) {
   }
 }
 
-// The client watermark advances as appends are acknowledged (enables read-your-writes).
-TEST(Replication, WatermarkAdvances) {
+// The client remembers each acknowledged append per file (enables read-your-writes).
+TEST(Replication, AcknowledgedAppendsAreTracked) {
   Cluster cl(3);
   ASSERT_TRUE(cl.awaitConvergence(3));
   std::string base = makeTempFile("wmB", 10, 1);
   std::string ap = makeTempFile("wmA", 10, 2);
   Client c = cl.client(0, "w");
   ASSERT_TRUE(c.create(base, "wm/f").ok());
-  EXPECT_EQ(c.watermark("wm/f"), 0u);
+  EXPECT_EQ(c.acknowledgedAppends("wm/f"), 0u);
   ASSERT_TRUE(c.append(ap, "wm/f").ok());
-  EXPECT_EQ(c.watermark("wm/f"), 1u);
+  EXPECT_EQ(c.acknowledgedAppends("wm/f"), 1u);
   ASSERT_TRUE(c.append(ap, "wm/f").ok());
-  EXPECT_EQ(c.watermark("wm/f"), 2u);
+  EXPECT_EQ(c.acknowledgedAppends("wm/f"), 2u);
+  EXPECT_EQ(c.acknowledgedAppends("wm/other"), 0u);
 }

@@ -1,7 +1,9 @@
 #include "aegisfs/manifest.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
+#include <tuple>
 
 #include "aegisfs/protocol.hpp"  // reuse LE encoders
 
@@ -25,6 +27,29 @@ bool SegmentRef::orderBefore(const SegmentRef& o) const {
   // concurrently generated metadata can still collide.  Keep the comparator a
   // strict total order so every replica reconstructs the same byte sequence.
   return opId < o.opId;
+}
+
+bool SegmentRef::sameContent(const SegmentRef& o) const {
+  return opId == o.opId && kind == o.kind && clientId == o.clientId && size == o.size &&
+         sha == o.sha && diskName == o.diskName;
+}
+
+static bool parseNumber(const char* begin, const char* end, uint64_t& out) {
+  auto res = std::from_chars(begin, end, out);
+  return res.ec == std::errc{} && res.ptr == end;
+}
+
+std::string encodeRanges(const std::set<uint64_t>& numbers) {
+  std::string out;
+  for (auto it = numbers.begin(); it != numbers.end();) {
+    const uint64_t first = *it;
+    uint64_t last = first;
+    for (++it; it != numbers.end() && *it == last + 1; ++it) last = *it;
+    if (!out.empty()) out += ',';
+    out += std::to_string(first);
+    if (last != first) out += '-' + std::to_string(last);
+  }
+  return out;
 }
 
 std::string makeFileId(const std::string& filename) {
@@ -53,6 +78,61 @@ bool Manifest::addSegment(const SegmentRef& seg) {
   segments.push_back(seg);
   ++version;
   return true;
+}
+
+bool Manifest::hasBase() const {
+  return std::any_of(segments.begin(), segments.end(),
+                     [](const SegmentRef& s) { return s.kind == SegKind::Base; });
+}
+
+bool Manifest::wouldReorder(const SegmentRef& seg) const {
+  for (const auto& s : segments) {
+    if (s.opId != seg.opId) continue;
+    return s.sameContent(seg) &&
+           std::tie(seg.lamportTs, seg.clientSeq) < std::tie(s.lamportTs, s.clientSeq);
+  }
+  return false;
+}
+
+bool Manifest::reorder(const SegmentRef& seg) {
+  if (!wouldReorder(seg)) return false;
+  // The version counts operations, so changing where one sorts leaves it alone.
+  for (auto& s : segments) {
+    if (s.opId != seg.opId) continue;
+    s.lamportTs = seg.lamportTs;
+    s.clientSeq = seg.clientSeq;
+  }
+  return true;
+}
+
+bool Manifest::containsOps(const std::string& prefix, const std::string& ranges) const {
+  if (ranges.empty()) return true;
+  std::vector<uint64_t> held;
+  for (const auto& s : segments) {
+    if (s.opId.compare(0, prefix.size(), prefix) != 0) continue;
+    uint64_t n = 0;
+    if (parseNumber(s.opId.data() + prefix.size(), s.opId.data() + s.opId.size(), n))
+      held.push_back(n);
+  }
+  std::sort(held.begin(), held.end());
+  held.erase(std::unique(held.begin(), held.end()), held.end());
+  // Count what is held inside each range instead of walking it, so a huge range costs nothing.
+  const char* p = ranges.data();
+  const char* const end = p + ranges.size();
+  while (true) {
+    const char* comma = std::find(p, end, ',');
+    const char* dash = std::find(p, comma, '-');
+    uint64_t lo = 0, hi = 0;
+    if (!parseNumber(p, dash, lo)) return false;
+    hi = lo;
+    if (dash != comma && !parseNumber(dash + 1, comma, hi)) return false;
+    if (hi < lo) return false;
+    const auto count = std::upper_bound(held.begin(), held.end(), hi) -
+                       std::lower_bound(held.begin(), held.end(), lo);
+    if (count <= 0 || static_cast<uint64_t>(count) - 1 != hi - lo) return false;
+    if (comma == end) return true;
+    p = comma + 1;
+  }
 }
 
 std::vector<const SegmentRef*> Manifest::ordered() const {

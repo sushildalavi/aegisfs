@@ -18,10 +18,8 @@ failed create can leave orphan chunks.
 
 ## Consistency under partition
 
-A write's first attempt reports `OK` only when all `rf` replicas have committed, and `DEGRADED` with a
-count otherwise (a retried write can report `OK` with fewer, see
-[Known limitations](../README.md#known-limitations)). Reads that cannot satisfy the client's
-watermark return `STALE`. The alternative was an always-writable design with hinted handoff and
+A write reports `OK` only when all `rf` replicas have committed, and `DEGRADED` with a count
+otherwise. Reads that cannot include everything the client was acknowledged return `STALE`. The alternative was an always-writable design with hinted handoff and
 quorum reads. Read-your-writes and survival of two failures are easier to state and test this way. A `DEGRADED` write has still been stored on some
 replicas and will spread to the others through repair, so it is not rolled back.
 
@@ -29,8 +27,10 @@ replicas and will spread to the others through repair, so it is not rolled back.
 
 Segments are ordered by Lamport timestamp with a deterministic tie-break, so replicas converge
 without a consensus round per append. The order is not wall-clock order, and aegisfs makes no
-linearizability claim. The current coordinator logic also leaves a gap in per-client ordering, listed
-under [Known limitations](../README.md#known-limitations).
+linearizability claim. Without consensus a retried operation can briefly sort differently on two
+replicas; keeping the smaller timestamp resolves that without coordination, at the price that a read
+taken before replicas have exchanged it can show the later position. The
+[consistency contract](architecture.md#consistency-contract) lists what holds and what does not.
 
 ## Gossip membership
 

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,8 @@ struct SegmentRef {
 
   // Deterministic total order across clients.
   bool orderBefore(const SegmentRef& o) const;
+  // Everything about the operation except where it sorts: same kind, issuer and bytes.
+  bool sameContent(const SegmentRef& o) const;
 };
 
 // Per logical file metadata. Atomically committed to disk.
@@ -37,6 +40,16 @@ struct Manifest {
   bool hasOp(const std::string& opId) const;
   // Insert a segment if its opId is new (idempotent). Returns true if inserted.
   bool addSegment(const SegmentRef& seg);
+  // True once the create is stored. Without it the segments are not any version of the file.
+  bool hasBase() const;
+  // A retry that could not see the first copy can store one operation with two orderings. Replicas
+  // settle on the smallest (Lamport time, client sequence), which they reach in any exchange order.
+  // wouldReorder says whether `seg` carries a smaller one than the stored copy; reorder adopts it.
+  bool wouldReorder(const SegmentRef& seg) const;
+  bool reorder(const SegmentRef& seg);
+  // True if, for every number n listed in `ranges` ("1-3,7"), the operation `prefix` + n is here.
+  // False for text that is not a range list.
+  bool containsOps(const std::string& prefix, const std::string& ranges) const;
   // Segments in canonical order (base first, then appends by orderBefore).
   std::vector<const SegmentRef*> ordered() const;
   uint64_t totalSize() const;
@@ -44,6 +57,9 @@ struct Manifest {
   void serialize(std::string& out) const;
   static std::optional<Manifest> parse(const uint8_t* data, size_t len);
 };
+
+// Compact text form of a set of operation numbers, for containsOps.
+std::string encodeRanges(const std::set<uint64_t>& numbers);
 
 // fileId = fixed 16-hex-char ring id of the filename.
 std::string makeFileId(const std::string& filename);

@@ -12,7 +12,7 @@ command set follows HyDFS. It shares no code with any of them.
 | Source | Responsibility |
 |---|---|
 | `src/cli.cpp` | argument handling, `serve`, client commands, interactive `shell` |
-| `src/client.cpp` | client library: retries, read-your-writes watermark, striping |
+| `src/client.cpp` | client library: retries, read-your-writes tracking, striping |
 | `src/node.cpp` | RPC server, request handlers, write and read coordination, gossip, failure detection, repair |
 | `src/ring.cpp`, `src/hash.cpp` | consistent-hash ring and SHA-256 |
 | `src/membership.cpp` | member table, merge rules, state timeouts, wire format |
@@ -130,8 +130,11 @@ spooled copy into place before committing the manifest.
 id. If the primary write fails, nothing is sent to the other replicas.
 
 `append` first reads the manifest from each reachable replica and takes the union. It returns
-`CONFLICT` if two replicas hold different bases, and otherwise assigns the next sequence number for
-the client and sends the segment to all replicas in parallel.
+`CONFLICT` if two replicas hold different bases. Otherwise it assigns the next sequence number for
+the client and a Lamport time later than any it has seen, including the latest one the client says it
+was acknowledged, and sends the segment to all replicas in parallel. If some replica already holds the
+operation id, the coordinator reuses that copy's sequence number and time, checks that the bytes
+match, and sends it to every designated replica again.
 
 | Reply | Meaning |
 |---|---|
@@ -140,24 +143,45 @@ the client and sends the segment to all replicas in parallel.
 | `UNAVAILABLE` | none committed |
 
 The client retries network errors, timeouts, `UNAVAILABLE`, `DEGRADED` and `STALE`, three attempts
-with linear backoff, reusing the same operation id. A node applies an operation id at most once.
-Library users can change the attempts and backoff with `Client::setRetryPolicy()`.
+with linear backoff, reusing the same operation id. If any attempt answered `DEGRADED` and no later
+one reached `OK`, the caller gets that `DEGRADED` result, because the data is stored. A node applies
+an operation id at most once. Library users can change the attempts and backoff with
+`Client::setRetryPolicy()`.
 
 ## Ordering and read-your-writes
 
 Segments are ordered by: base first, then Lamport timestamp, client id, client sequence and
-operation id. This is a total order, so replicas that hold the same operations reconstruct the same
-bytes. It follows Lamport time, not wall-clock time. See [Known limitations](../README.md#known-limitations)
-for the case where it does not preserve one client's order.
+operation id. This is a total order, so replicas that hold the same operations with the same metadata
+reconstruct the same bytes. It follows Lamport time, not wall-clock time.
 
-A client records the highest sequence number the cluster has acknowledged to it for each file and
-sends it with `get`. The coordinator serves the read only from a replica whose manifest includes it,
-and otherwise answers `STALE`. `getQuorum` requires a majority of replicas to qualify and reads the
-one with the highest manifest version. Both watermarks and operation counters live in the `Client`
-object, so they do not outlive a CLI invocation.
+One operation can end up with different metadata on different replicas: a retry that cannot reach
+the first copy assigns a new time. Replicas resolve this by keeping the smallest (Lamport time,
+client sequence) for an operation id whose bytes match. Taking a minimum gives the same result in any
+exchange order, so `merge`, anti-entropy and re-replication all converge on it. It does not bump the
+manifest version, which counts operations.
+
+A `Client` records the operation number of each append the cluster acknowledged to it, per file, and
+sends the list with `get` as ranges such as `1-3,7`. A replica qualifies only if it holds the base
+segment and all of those operations. Among qualifying replicas the coordinator reads the one with the
+most operations. If none qualifies it answers `STALE`. `getQuorum` additionally requires a majority
+to qualify. The list lives in the `Client` object, so it does not outlive a CLI invocation.
 
 The serving replica verifies every segment checksum before it sends the first byte, so it reads each
 file twice, and it holds one segment at a time in memory while sending.
+
+## Consistency contract
+
+| Guarantee | Scope |
+|---|---|
+| `OK` means every designated replica stored the operation when it answered. | Per write, including retries. |
+| `DEGRADED` means at least one replica stored it and at least one designated replica did not. | Per write. Repair spreads it later. |
+| A successful read contains the file's base. | Every reader. |
+| A successful read contains every append acknowledged to this client, in the order they were acknowledged. Otherwise it fails with `STALE`. | One `Client` object. The order holds once replicas have converged after a retry. |
+| Replicas that hold the same operations converge to the same bytes. | After they exchange them through `merge` or repair. |
+
+Not guaranteed: linearizability, wall-clock order between clients, that a reader sees another
+client's latest appends or sees them without gaps before repair completes, survival of a `DEGRADED`
+write whose holders lose their disks, and knowledge of the outcome of a write that got no reply.
 
 ## Convergence and repair
 
@@ -169,11 +193,12 @@ Each node's maintenance loop runs about once a second:
 
 - **Placement.** For every file it stores, it recomputes the replica set and pushes missing segments
   to designated replicas. If it is no longer one of them, it deletes its copy once the others report
-  complete.
+  complete and nothing new has arrived for the file since it started pushing.
 - **Integrity.** It checks that each of its segments exists with the recorded size. Once per
   `--scrub-interval-ms` (five minutes by default) it also re-reads and re-hashes the file's segments.
   A missing or corrupt segment is fetched again from a peer.
-- **Anti-entropy.** It fetches the peers' manifests and pulls any operation it lacks.
+- **Anti-entropy.** It fetches the peers' manifests, pulls any operation it lacks and adopts a smaller
+  ordering for one it has.
 
 No global file index is involved. The cost is that each node asks the other replicas for a manifest
 for every file it stores, on every cycle.

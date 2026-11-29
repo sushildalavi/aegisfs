@@ -32,13 +32,15 @@ flowchart LR
   listed in a checksummed manifest. Both are written to a staging directory, fsynced and renamed into
   place; recovery removes whatever a crash left uncommitted.
 - **Writes.** The node the client contacts spools and hashes the upload and sends it to the
-  replicas. A first attempt of `create` or `append` answers `OK` only when all three have committed,
-  and `DEGRADED` with the count otherwise; a retry can answer `OK` with fewer replicas. Retries reuse
-  the operation id, which a node applies at most once.
-- **Reads.** `get` is served only by a replica that has the writes this client has had acknowledged,
-  and answers `STALE` otherwise. `getQuorum` reads from a majority.
+  replicas. `create` and `append` answer `OK` only when all three have committed, and `DEGRADED`
+  with the count otherwise. Retries reuse the operation id, which a node applies at most once, and
+  send the data to every replica again, so a retry reports `OK` only once all three hold it.
+- **Reads.** `get` is served only by a replica that holds the file's base and every append this
+  client has had acknowledged, and answers `STALE` otherwise. `getQuorum` needs a majority of such
+  replicas.
 - **Ordering.** Appends are ordered by Lamport timestamp with a deterministic tie-break, so replicas
-  converge. This is not wall-clock order and there is no linearizability claim.
+  converge, and one client's appends keep the order it was acknowledged them in. This is not
+  wall-clock order and there is no linearizability claim.
 - **Repair.** Nodes push missing segments to new replicas after a membership change, check stored
   segments against their checksums, and fetch good copies from peers.
 - **Large files.** The client splits files above 256 MiB into chunk files that are placed
@@ -147,15 +149,21 @@ raw data and further results are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Known limitations
 
-Correctness:
+Correctness (the full contract is in
+[docs/architecture.md](docs/architecture.md#consistency-contract)):
 
-- Appends from different clients are ordered by Lamport timestamp and a deterministic tie-break;
-  this is not wall-clock order or linearizability. Repair and hand-off remain asynchronous.
-- The client retries a `DEGRADED` write, and the retry can answer `OK` although only one replica
-  holds an append. A later `get` by the same client can then omit that acknowledged append.
-- An append retried while the first replica is unreachable gets a second Lamport time. With another
-  append in between, replicas can store the two in different orders, and `merge` then returns
-  `CONFLICT`.
+- No linearizability. Appends from different clients are ordered by Lamport timestamp and a
+  deterministic tie-break, not by wall-clock time.
+- A `DEGRADED` write is stored on fewer than three nodes. If they are away, the writer's reads answer
+  `STALE`; if their disks are lost before repair runs, the data is lost.
+- Read-your-writes lasts as long as one `Client` object. It does not carry across CLI invocations.
+- A reader that did not write a file can see a replica that is still missing some appends, including
+  an earlier append while already holding a later one, until repair catches it up.
+- An operation retried while its first copy was unreachable can be stored with two positions.
+  Replicas settle on the earlier one when they next exchange it, so a read before then can differ in
+  order from a read after.
+- A write that fails without a reply, for example on a timeout, may still have been stored.
+- Repair and hand-off are asynchronous.
 
 Security (details in [SECURITY.md](SECURITY.md)):
 

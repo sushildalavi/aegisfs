@@ -21,7 +21,8 @@ class Cluster {
  public:
   // `tune`, if given, can adjust each node's config before it starts.
   explicit Cluster(int n, int rf = 3, int basePort = 0,
-                   const std::function<void(NodeConfig&)>& tune = nullptr) {
+                   const std::function<void(NodeConfig&)>& tune = nullptr)
+      : tuneNode(tune) {
     rootPath = (fs::temp_directory_path() /
              ("aegisfs_cl_" + std::to_string(::getpid()) + "_" +
               std::to_string(reinterpret_cast<uintptr_t>(this))))
@@ -101,6 +102,7 @@ class Cluster {
     cfg.gossipIntervalMs = 80; cfg.probeIntervalMs = 120; cfg.suspectMs = 300;
     cfg.reapMs = 5000; cfg.reconcileMs = 150; cfg.scrubIntervalMs = 0;
     cfg.seeds = {addresses[0]};
+    if (tuneNode) tuneNode(cfg);
     auto node = std::make_unique<Node>(std::move(cfg));
     if (!isOk(node->start())) throw std::runtime_error("addNode failed");
     addresses.push_back(node->address());
@@ -125,12 +127,14 @@ class Cluster {
     cfg.gossipIntervalMs = 80; cfg.probeIntervalMs = 120; cfg.suspectMs = 300;
     cfg.reapMs = 5000; cfg.reconcileMs = 150; cfg.scrubIntervalMs = 0;
     cfg.seeds = {addresses[(i + 1) % addresses.size()]};
+    if (tuneNode) tuneNode(cfg);
     auto node = std::make_unique<Node>(std::move(cfg));
     if (!isOk(node->start())) throw std::runtime_error("restart failed");
     ringNodes[i] = std::move(node);
   }
 
  private:
+  std::function<void(NodeConfig&)> tuneNode;
   std::string rootPath;
   std::vector<std::unique_ptr<Node>> ringNodes;
   std::vector<std::string> addresses;

@@ -10,12 +10,14 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <random>
 #include <sstream>
 #include <thread>
 #include <unistd.h>
 
 #include "aegisfs/hash.hpp"
+#include "aegisfs/manifest.hpp"
 #include "aegisfs/net.hpp"
 
 namespace aegisfs {
@@ -51,6 +53,10 @@ bool Client::retryable(Status s) const {
          s == Status::Degraded || s == Status::Stale;
 }
 
+std::string Client::appendOpPrefix() const {
+  return clientIdValue + "#session#" + operationInstance + "#op#";
+}
+
 OpResult Client::upload(MsgType t, const std::string& localPath, const std::string& name,
                         uint64_t offset, uint64_t length, const std::string& opIdPrefix,
                         bool stripeIndex) {
@@ -60,10 +66,24 @@ OpResult Client::upload(MsgType t, const std::string& localPath, const std::stri
   sz = std::min<uint64_t>(sz - offset, length);
   if (retry.maxAttempts < 1) retry.maxAttempts = 1;
   // A stable operation id makes retries safe even after the first replica committed.
-  const std::string opId = clientIdValue + "#session#" + operationInstance +
-                           (opIdPrefix.empty() ? "#op#" : opIdPrefix) +
-                           std::to_string(++opCounter);
+  const uint64_t opNumber = ++opCounter;
+  const std::string opId = opIdPrefix.empty()
+                               ? appendOpPrefix() + std::to_string(opNumber)
+                               : clientIdValue + "#session#" + operationInstance + opIdPrefix +
+                                     std::to_string(opNumber);
   OpResult last = dialFail();
+  // Set once any attempt reports that a replica stored the data. A later attempt that fails does
+  // not undo that, so it is what the caller hears unless a retry reaches OK.
+  std::optional<OpResult> degraded;
+  auto finish = [&](OpResult r) {
+    if (!r.ok() && degraded) r = *degraded;
+    if (t == MsgType::Append && (r.ok() || r.status == Status::Degraded)) {
+      Acknowledged& a = acknowledged[name];
+      a.appends.insert(opNumber);
+      a.lamport = std::max(a.lamport, r.info.getU64("lamport"));
+    }
+    return r;
+  };
   for (int attempt = 0; attempt < retry.maxAttempts; ++attempt) {
     std::string host; int port;
     if (!parseEndpoint(entry, host, port)) return OpResult{Status::InvalidArgument, {}, "bad entry"};
@@ -74,16 +94,20 @@ OpResult Client::upload(MsgType t, const std::string& localPath, const std::stri
       // it cannot reach before it answers, so wait much longer for the reply than for the dial.
       c.setRecvTimeout(kReplyTimeoutMs);
       int fd = ::open(localPath.c_str(), O_RDONLY);
-      if (fd < 0) return OpResult{Status::IoError, {}, "open failed"};
+      if (fd < 0) return finish(OpResult{Status::IoError, {}, "open failed"});
       if (offset && ::lseek(fd, static_cast<off_t>(offset), SEEK_SET) < 0) {
         ::close(fd);
-        return OpResult{Status::IoError, {}, "seek failed"};
+        return finish(OpResult{Status::IoError, {}, "seek failed"});
       }
       Fields h;
       h.set("file", name);
       h.set("clientId", clientIdValue);
       h.set("opId", opId);
       if (stripeIndex) h.set("stripeIndex", "1");
+      if (t == MsgType::Append) {
+        auto it = acknowledged.find(name);
+        if (it != acknowledged.end()) h.setU64("afterLamport", it->second.lamport);
+      }
       uint64_t remaining = sz;
       Status ws = writeFrameStreaming(c, t, h, sz, [&](char* b, size_t cap) -> size_t {
         ssize_t n = ::read(fd, b, static_cast<size_t>(std::min<uint64_t>(cap, remaining)));
@@ -104,10 +128,11 @@ OpResult Client::upload(MsgType t, const std::string& localPath, const std::stri
         }
       }
     }
-    if (!retryable(last.status) || attempt + 1 == retry.maxAttempts) return last;
+    if (last.status == Status::Degraded) degraded = last;
+    if (!retryable(last.status) || attempt + 1 == retry.maxAttempts) return finish(last);
     std::this_thread::sleep_for(std::chrono::milliseconds(retry.backoffMs * (attempt + 1)));
   }
-  return last;
+  return finish(last);
 }
 
 namespace {
@@ -227,8 +252,6 @@ OpResult Client::appendStriped(const std::string& localPath, const std::string& 
   std::error_code ec;
   std::filesystem::remove(indexPath, ec);
   if (r.ok() || r.status == Status::Degraded) {
-    uint64_t seq = r.info.getU64("clientSeq");
-    if (seq > watermarks[name]) watermarks[name] = seq;
     r.status = worse(r.status, data.status);
     r.info.setU64("stripes", chunks.size());
   }
@@ -250,10 +273,6 @@ OpResult Client::append(const std::string& localPath, const std::string& name) {
     // The file is striped, so this data has to become new chunks plus an index entry.
     if (stripeBytes == 0) return OpResult{Status::InvalidArgument, {}, "file is striped but striping is off"};
     return appendStriped(localPath, name, size);
-  }
-  if (r.ok() || r.status == Status::Degraded) {
-    uint64_t seq = r.info.getU64("clientSeq");
-    if (seq > watermarks[name]) watermarks[name] = seq;
   }
   return r;
 }
@@ -277,7 +296,11 @@ OpResult Client::getImpl(const std::string& name, const std::string& localPath, 
   Fields h;
   h.set("file", name);
   h.set("clientId", clientIdValue);
-  h.setU64("requiredSeq", watermarks.count(name) ? watermarks[name] : 0);
+  auto acked = acknowledged.find(name);
+  if (acked != acknowledged.end()) {
+    h.set("requiredPrefix", appendOpPrefix());
+    h.set("requiredOps", encodeRanges(acked->second.appends));
+  }
   if (quorum) h.set("readMode", "quorum");
   Status ws = writeFrame(c, MsgType::Get, h, "");
   if (!isOk(ws)) last = OpResult{ws, {}, "send failed"};
@@ -462,9 +485,9 @@ OpResult Client::health() { return simpleRequest(entry, MsgType::Health, {}, ret
 OpResult Client::leave() { return simpleRequest(entry, MsgType::Leave, {}, retry); }
 OpResult Client::metrics() { return simpleRequest(entry, MsgType::Metrics, {}, retry); }
 
-uint64_t Client::watermark(const std::string& name) const {
-  auto it = watermarks.find(name);
-  return it == watermarks.end() ? 0 : it->second;
+size_t Client::acknowledgedAppends(const std::string& name) const {
+  auto it = acknowledged.find(name);
+  return it == acknowledged.end() ? 0 : it->second.appends.size();
 }
 
 }  // namespace aegisfs

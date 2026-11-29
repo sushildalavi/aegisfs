@@ -1,5 +1,6 @@
 #pragma once
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -16,8 +17,8 @@ struct OpResult {
   bool ok() const { return status == Status::Ok; }
 };
 
-// Client library. Talks to any node (the "entry node") over TCP. Maintains a per-file
-// read-your-writes watermark (highest acknowledged clientSeq) for this client identity.
+// Client library. Talks to any node (the "entry node") over TCP. Remembers which of its appends to
+// each file were acknowledged, so that its own reads never leave one out (read-your-writes).
 class Client {
  public:
   struct RetryPolicy {
@@ -52,8 +53,8 @@ class Client {
   OpResult getFromReplica(const std::string& replicaAddr, const std::string& name,
                             const std::string& localPath);
 
-  // Current watermark for a file (for tests).
-  uint64_t watermark(const std::string& name) const;
+  // How many of this object's appends to a file were acknowledged, as OK or DEGRADED.
+  size_t acknowledgedAppends(const std::string& name) const;
 
  private:
   OpResult upload(MsgType t, const std::string& localPath, const std::string& name,
@@ -70,7 +71,14 @@ class Client {
   std::string entry;
   std::string clientIdValue;
   std::string operationInstance;
-  std::map<std::string, uint64_t> watermarks;
+  // What this object has been acknowledged for one file: the operation numbers of its appends,
+  // which a read must include, and the latest Lamport time, which the next append must follow.
+  struct Acknowledged {
+    std::set<uint64_t> appends;
+    uint64_t lamport{0};
+  };
+  std::map<std::string, Acknowledged> acknowledged;
+  std::string appendOpPrefix() const;
   RetryPolicy retry;
   uint64_t opCounter{0};
   uint64_t stripeBytes{kDefaultStripeBytes};
