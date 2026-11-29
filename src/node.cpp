@@ -153,6 +153,7 @@ void Node::acceptLoop() {
 }
 
 void Node::handleConn(std::shared_ptr<Conn> c) {
+  if (!c->handshake()) return;
   c->setRecvTimeout(30000);
   c->setSendTimeout(30000);
   MsgType t;
@@ -173,6 +174,10 @@ void Node::handleConn(std::shared_ptr<Conn> c) {
     default: break;
   }
   // small-payload requests: pull payload into memory
+  if (plen > kMaxControlPayloadBytes) {
+    repl::sendReply(*c, Status::InvalidArgument);
+    return;
+  }
   Frame fr;
   fr.type = t;
   fr.header = h;

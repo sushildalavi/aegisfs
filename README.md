@@ -167,8 +167,8 @@ Correctness (the full contract is in
 
 Security (details in [SECURITY.md](SECURITY.md)):
 
-- TLS handshakes are performed on the accept thread and bounded by a one-second socket timeout. An
-  idle connection can still occupy that thread briefly, but cannot block acceptance indefinitely.
+- A node has eight request threads and no connection quota, so a client that sends requests very
+  slowly can stall it.
 - One shared token grants every operation. Data is not encrypted at rest.
 
 Scope and scale:

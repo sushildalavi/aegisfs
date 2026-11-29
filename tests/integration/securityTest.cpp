@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
 #include <arpa/inet.h>
+#include <atomic>
 #include <cstdlib>
+#include <thread>
 #include <filesystem>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -162,6 +164,77 @@ TEST(Security, IdleTlsHandshakeDoesNotStarveAcceptLoop) {
   ::close(idle);
   ASSERT_TRUE(health.ok());
   EXPECT_LT(elapsed.count(), 2500);
+}
+
+// The handshake timeout covers the whole handshake. A client that keeps each read just short of it,
+// one byte at a time, must not hold up other connections.
+TEST(Security, TricklingTlsHandshakeDoesNotBlockOtherClients) {
+  TransportReset reset;
+  Pki pki("tls-trickle");
+  if (!pki.ok) GTEST_SKIP() << "openssl command line not available";
+  configureTls(tlsFor(pki, /*mutual=*/false));
+  Cluster cl(1, 1);
+
+  std::string host;
+  int port = 0;
+  ASSERT_TRUE(parseEndpoint(cl.addr(0), host, port));
+  int slow = ::socket(AF_INET, SOCK_STREAM, 0);
+  ASSERT_GE(slow, 0);
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(static_cast<uint16_t>(port));
+  ASSERT_EQ(::inet_pton(AF_INET, host.c_str(), &address.sin_addr), 1);
+  ASSERT_EQ(::connect(slow, reinterpret_cast<sockaddr*>(&address), sizeof(address)), 0);
+
+  std::atomic<bool> stop{false};
+  std::thread trickle([&] {
+    // A TLS record header announcing 512 bytes of handshake, then the body byte by byte.
+    const unsigned char head[5] = {0x16, 0x03, 0x01, 0x02, 0x00};
+    for (int i = 0; i < 40 && !stop; ++i) {
+      const unsigned char byte = i < 5 ? head[i] : 0;
+      if (::send(slow, &byte, 1, 0) != 1) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+
+  auto started = std::chrono::steady_clock::now();
+  Client c = cl.client(0, "honest");
+  c.setRetryPolicy({1, 0});
+  OpResult health = c.health();
+  auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now() - started);
+  stop = true;
+  trickle.join();
+  ::close(slow);
+  EXPECT_TRUE(health.ok()) << statusName(health.status);
+  EXPECT_LT(elapsed.count(), 2500);
+}
+
+// A small control request has no business announcing gigabytes. The node refuses it instead of
+// allocating the buffer.
+TEST(Security, OversizedControlPayloadIsRefused) {
+  TransportReset reset;
+  Cluster cl(1, 1);
+  std::string host;
+  int port = 0;
+  ASSERT_TRUE(parseEndpoint(cl.addr(0), host, port));
+  Conn c = Conn::dial(host, port, 3000);
+  ASSERT_TRUE(c.valid());
+  std::string header;
+  Fields{}.serialize(header);
+  std::string frame;
+  putU32(frame, kProtocolMagic);
+  putU16(frame, kProtocolVersion);
+  putU16(frame, static_cast<uint16_t>(MsgType::Membership));
+  putU32(frame, static_cast<uint32_t>(header.size()));
+  frame += header;
+  putU64(frame, kMaxPayloadBytes);
+  ASSERT_TRUE(c.writeAll(frame.data(), frame.size()));
+  Frame reply;
+  ASSERT_EQ(readFrame(c, reply), Status::Ok);
+  EXPECT_EQ(static_cast<Status>(reply.header.getI64("status")), Status::InvalidArgument);
+  EXPECT_TRUE(cl.client(0, "after").health().ok());
 }
 
 TEST(Security, MutualTlsRejectsClientsWithoutACertificate) {
