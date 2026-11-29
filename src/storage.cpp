@@ -90,8 +90,10 @@ Status StorageEngine::recover() {
     Manifest m;
     bool have = loadManifest(fileId, m);
     if (!have) {
-      // No committed manifest => nothing was acknowledged for this file; drop dir.
-      fs::remove_all(e.path(), ec);
+      // No manifest was ever committed, so nothing was acknowledged for this file: drop it. A
+      // manifest that exists but cannot be read is damage instead, and the segments stay.
+      const bool present = fs::exists(e.path() / "manifest", ec);
+      if (!present && !ec) fs::remove_all(e.path(), ec);
       continue;
     }
     std::vector<std::string> referenced;

@@ -77,8 +77,10 @@ sequence, Lamport timestamp, size, SHA-256 and file name, followed by a SHA-256 
 
 A segment or manifest is written under `tmp/`, fsynced, renamed into place, and the directory is
 fsynced. On restart, recovery empties `tmp/`, deletes file directories that have no manifest, and
-deletes segments the manifest does not reference. A crash before the manifest commit therefore leaves
-the file as it was. `StorageFixture.*` and the `CrashPoints` tests inject a crash at each step.
+deletes segments the manifest does not reference. A directory whose manifest exists but cannot be
+read is left alone, so that damage does not delete data. A crash before the manifest commit therefore
+leaves the file as it was. `StorageFixture.*` and the `CrashPoints` tests inject a crash at each
+step.
 
 On macOS the directory flush uses `F_FULLFSYNC`, but file contents are flushed with plain `fsync`,
 which does not force them to the physical media there.
