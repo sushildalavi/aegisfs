@@ -156,7 +156,8 @@ aegisfs operation that caused it is unaffected, because the indexer only reads f
 nothing in aegisfs calls it.
 
 - `pending.jsonl`: one JSON event per line, written with one append and `fsync` under a file lock.
-  A crash can leave one torn last line, which is moved to `rejected.jsonl` on the next drain.
+  A crash can leave one torn last line. Later events start on a new line, and the torn one is moved to
+  `rejected.jsonl` on the next drain.
 - Events are either a full `observation`, or a `touch` ("this file was changed"), which the drain
   resolves by looking the file up in aegisfs and recording what it sees at that time.
 - `cassandra index --drain` replays the queue. If Cassandra is unavailable it stops and keeps
