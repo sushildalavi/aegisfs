@@ -89,6 +89,7 @@ def main():
     ap.add_argument("--duration", type=int, default=0)
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--spread", action="store_true")
+    ap.add_argument("--post-listing", action="store_true", help="record per-node listStore count and du")
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
     if a.base_port < 9800:
@@ -119,6 +120,14 @@ def main():
         cpu1 = [cpuSeconds(p.pid) for p in procs]
         load1 = os.getloadavg()
         du = subprocess.run(["du", "-sk", runDir], capture_output=True, text=True).stdout.split()[0]
+        listing = {}
+        if a.post_listing:
+            for i in range(a.nodes):
+                ls = subprocess.run([BIN, "--entry", f"127.0.0.1:{a.base_port + i}", "listStore"], capture_output=True, text=True, env=env).stdout
+                cnt = [int(l.split("=")[1]) for l in ls.splitlines() if l.startswith("count=")]
+                # bytes on disk of the node's data dir, excluding tmp/ (du -sk of files/ plus node.id)
+                kib = int(subprocess.run(["du", "-sk", f"{runDir}/node{i}/files"], capture_output=True, text=True).stdout.split()[0])
+                listing[f"node{i}"] = {"files": cnt[0] if cnt else None, "diskKiB": kib}
         stopCluster(procs)
         meta = {"label": a.label, "trial": k, "cmd": " ".join(cmd), "driverStdout": r.stdout.strip(),
                 "driverStderr": r.stderr.strip()[-500:], "rc": r.returncode, "wallSec": elapsed,
@@ -126,7 +135,7 @@ def main():
                 "entries": entries, "loadAvgBefore": load0, "loadAvgAfter": load1,
                 "nodeCpuSecTotal": sum(cpu1) - sum(cpu0), "nodeCpuSecEach": [c1 - c0 for c0, c1 in zip(cpu0, cpu1)],
                 "driverCpuSec": (ru1.ru_utime + ru1.ru_stime) - (ru0.ru_utime + ru0.ru_stime),
-                "diskKiBAfter": int(du)}
+                "diskKiBAfter": int(du), "listing": listing}
         json.dump(meta, open(f"{a.out}/{tag}.meta.json", "w"), indent=1)
         shutil.rmtree(runDir, ignore_errors=True)
         if r.returncode != 0 or not os.path.exists(f"{a.out}/{tag}.csv"):

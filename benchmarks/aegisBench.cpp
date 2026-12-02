@@ -2,6 +2,7 @@
 //
 // Modes (--mode):
 //   createGet  warm-up creates and gets, then N measured creates, then N measured gets (per thread)
+//   logUniform --ops creates per thread, seeded log-uniform sizes 1 KiB..10 MiB (distribution test)
 //   mixed      small-file workload: seeded sizes, half creates (unique names), half gets of files the
 //              thread wrote earlier; runs for --ops operations or --duration seconds
 //
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -155,7 +157,7 @@ int main(int argc, char** argv) {
   }
   { std::stringstream ss(entries); std::string e; while (std::getline(ss, e, ',')) if (!e.empty()) o.entries.push_back(e); }
   if (o.entries.empty() || o.out.empty() || o.scratch.empty()) {
-    std::fprintf(stderr, "usage: aegisBench --entries h:p,h:p --out DIR --scratch DIR [--mode createGet|mixed] "
+    std::fprintf(stderr, "usage: aegisBench --entries h:p,h:p --out DIR --scratch DIR [--mode createGet|mixed|logUniform] "
                          "[--size B] [--threads N] [--ops N] [--warmup N] [--duration S] [--seed S] "
                          "[--tag T] [--run-id ID] [--insecure | --tls-ca F --token-file F]\n");
     return 2;
@@ -181,7 +183,7 @@ int main(int argc, char** argv) {
   std::vector<std::vector<std::vector<Source>>> sources(o.threads);  // [thread][sizeClass][k]
   std::vector<uint64_t> classSizes;
   if (o.mode == "mixed") for (auto& d : mixedDist) classSizes.push_back(d.first);
-  else classSizes.push_back(o.size);
+  else if (o.mode != "logUniform") classSizes.push_back(o.size);
   for (int t = 0; t < o.threads; ++t) {
     sources[t].resize(classSizes.size());
     for (size_t c = 0; c < classSizes.size(); ++c) {
@@ -231,7 +233,24 @@ int main(int argc, char** argv) {
       smp.push_back(std::move(s));
     };
 
-    if (o.mode == "createGet") {
+    if (o.mode == "logUniform") {
+      // Distribution load: --ops files per thread with seeded log-uniform sizes in [1 KiB, 10 MiB].
+      // Each source file is generated just before its (timed) create and removed afterwards.
+      std::uniform_real_distribution<double> u(std::log(1024.0), std::log(10.0 * 1048576.0));
+      barrier.wait();
+      if (t == 0) { std::lock_guard<std::mutex> g(t0m); t0 = Clock::now(); }
+      barrier.wait();
+      for (int i = 0; i < o.ops; ++i) {
+        uint64_t sz = static_cast<uint64_t>(std::exp(u(rng)));
+        std::string p = o.scratch + "/lu_t" + std::to_string(t);
+        writeRandomFile(p, sz, o.seed * 31ull + t * 1000003ull + i);
+        std::string name = "bench/" + o.runId + "/lu/t" + std::to_string(t) + "/" + std::to_string(i);
+        OpResult r;
+        Sample sm = timed("create", sz, t, t0, [&] { return cli.create(p, name); }, r);
+        if (r.status != Status::Ok) ++nonOk;
+        smp.push_back(std::move(sm));
+      }
+    } else if (o.mode == "createGet") {
       for (int i = 0; i < o.warmup; ++i) doCreate("warmCreate", 0, "warm");
       std::vector<Written> warmWritten = written[t];
       for (auto& w : warmWritten) doGet("warmGet", w);
