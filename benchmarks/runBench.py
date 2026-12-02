@@ -90,6 +90,8 @@ def main():
     ap.add_argument("--trials", type=int, default=1)
     ap.add_argument("--spread", action="store_true")
     ap.add_argument("--post-listing", action="store_true", help="record per-node listStore count and du")
+    ap.add_argument("--stall-sec", type=int, default=0,
+                    help="if the driver runs longer than this, take `sample` stack captures of it and every node")
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
     if a.base_port < 9800:
@@ -114,7 +116,27 @@ def main():
             cmd.append("--insecure")
         ru0 = resource.getrusage(resource.RUSAGE_CHILDREN)
         t = time.time()
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        stalled = False
+        if a.stall_sec:
+            drv = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+            try:
+                so, se = drv.communicate(timeout=a.stall_sec)
+            except subprocess.TimeoutExpired:
+                stalled = True
+                sd = f"{a.out}/{tag}.stall"
+                os.makedirs(sd, exist_ok=True)
+                subprocess.run(["ps", "-axo", "pid,stat,%cpu,time,command"], stdout=open(f"{sd}/ps.txt", "w"))
+                subprocess.run(["vm_stat"], stdout=open(f"{sd}/vm_stat.txt", "w"))
+                sp = [subprocess.Popen(["sample", str(p.pid), "5", "-file", f"{sd}/node{i}.sample.txt"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for i, p in enumerate(procs)]
+                sp.append(subprocess.Popen(["sample", str(drv.pid), "5", "-file", f"{sd}/driver.sample.txt"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                for q in sp:
+                    q.wait()
+                for i in range(a.nodes):
+                    shutil.copy(f"{runDir}/node{i}.log", f"{sd}/node{i}.log")
+                so, se = drv.communicate()
+            r = subprocess.CompletedProcess(cmd, drv.returncode, so, se)
+        else:
+            r = subprocess.run(cmd, capture_output=True, text=True, env=env)
         elapsed = time.time() - t
         ru1 = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu1 = [cpuSeconds(p.pid) for p in procs]
@@ -135,7 +157,7 @@ def main():
                 "entries": entries, "loadAvgBefore": load0, "loadAvgAfter": load1,
                 "nodeCpuSecTotal": sum(cpu1) - sum(cpu0), "nodeCpuSecEach": [c1 - c0 for c0, c1 in zip(cpu0, cpu1)],
                 "driverCpuSec": (ru1.ru_utime + ru1.ru_stime) - (ru0.ru_utime + ru0.ru_stime),
-                "diskKiBAfter": int(du), "listing": listing}
+                "stalled": stalled, "diskKiBAfter": int(du), "listing": listing}
         json.dump(meta, open(f"{a.out}/{tag}.meta.json", "w"), indent=1)
         shutil.rmtree(runDir, ignore_errors=True)
         if r.returncode != 0 or not os.path.exists(f"{a.out}/{tag}.csv"):
