@@ -13,6 +13,7 @@ endif()
 
 # ---- Options ----
 option(AEGISFS_BUILD_TESTS "Build unit/integration tests" ON)
+option(AEGISFS_BUILD_BENCH "Build the benchmark driver (benchmarks/aegisBench.cpp)" OFF)
 option(AEGISFS_ENABLE_ASAN "Build with AddressSanitizer+UBSan" OFF)
 option(AEGISFS_ENABLE_TSAN "Build with ThreadSanitizer" OFF)
 
@@ -62,6 +63,12 @@ target_link_libraries(aegisfsCore PUBLIC OpenSSL::Crypto OpenSSL::SSL Threads::T
 # ---- Executable ----
 add_executable(aegisfs src/main.cpp)
 target_link_libraries(aegisfs PRIVATE aegisfsCore)
+
+# ---- Benchmark driver (optional) ----
+if(AEGISFS_BUILD_BENCH)
+  add_executable(aegisBench benchmarks/aegisBench.cpp)
+  target_link_libraries(aegisBench PRIVATE aegisfsCore)
+endif()
 
 # ---- Tests ----
 if(AEGISFS_BUILD_TESTS)
