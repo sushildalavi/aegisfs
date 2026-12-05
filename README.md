@@ -132,9 +132,7 @@ The Python code needs Python 3.9 or newer. `make verify` runs a build, the C++ a
 tests, the smoke test, the demo and the reliability test. The C++ tests start real nodes inside one
 process and talk over TCP; crash points in the storage write path are injected directly.
 [docs/invariants.md](docs/invariants.md) maps each intended property to the test that checks it. CI
-also runs AddressSanitizer, a ThreadSanitizer subset and the two Compose checks. The latest full local
-run and its limits are recorded in
-[docs/engineering/verification-report.md](docs/engineering/verification-report.md).
+also runs AddressSanitizer, a ThreadSanitizer subset and the two Compose checks.
 
 ## Performance
 
